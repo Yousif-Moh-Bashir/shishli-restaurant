@@ -1,4 +1,5 @@
 <script setup>
+import { formatItemProfit as display } from '../itemProfitFormat'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { itemProfitReportsApi as api, itemProfitsApi } from '../itemProfitsApi'
@@ -38,7 +39,7 @@ const baseline = ref('')
 const dirty = computed(() => editable.value && baseline.value !== JSON.stringify(payload.value))
 const totals = computed(() => priced.value?.totals ?? report.value?.totals)
 const lineValues = computed(() => new Map((priced.value?.lines ?? report.value?.lines ?? []).map(line => [line.position, line])))
-const display = (value, field) => value == null ? '—' : field === 'margin' ? `${value}%` : value
+const priceFields = { sale_price: 'السعر', production_cost: 'تكلفة الإنتاج', sales: 'المبيعات', cost: 'التكلفة', profit: 'الربح' }
 let timer, request, searchTimer, searchSequence = 0, disposed = false
 
 function failure(e) {
@@ -257,12 +258,14 @@ onUnmounted(() => {
       <label>رقم التقرير أو المصدر<input v-model.trim="filters.q" maxlength="160"></label><button class="primary" :disabled="loading">بحث</button>
     </form>
     <p v-if="!loading && !rows.length" class="empty">لا توجد تقارير مطابقة.</p>
-    <div v-else class="table-wrap"><table aria-label="تقارير الأصناف">
+    <div v-else class="table-wrap finance-responsive-wrap"><table class="finance-responsive-table" aria-label="تقارير الأصناف">
       <thead><tr><th>التاريخ والفرع</th><th>الحالة</th><th>الأصناف</th><th v-for="(label, key) in fields" :key="key">{{ label }}</th><th>المعتمِد</th></tr></thead>
       <tbody><tr v-for="row in rows" :key="row.uuid">
-        <td><RouterLink :to="`/item-profits/reports/${row.uuid}`">{{ row.sales_from }}<template v-if="row.sales_to !== row.sales_from"> – {{ row.sales_to }}</template></RouterLink><small>{{ row.branch }} · {{ row.external_reference || row.source }}</small></td>
-        <td>{{ statusNames[row.status] }}</td><td>{{ row.totals?.items ?? '—' }}</td>
-        <td v-for="(_, key) in fields" :key="key">{{ display(row.totals?.[key], key) }}</td><td>{{ row.approved_by || '—' }}</td>
+        <td><span class="finance-cell-label">التاريخ والفرع</span><div class="finance-cell-value"><RouterLink :to="`/item-profits/reports/${row.uuid}`"><bdi>{{ row.sales_from }}<template v-if="row.sales_to !== row.sales_from"> – {{ row.sales_to }}</template></bdi></RouterLink><small>{{ row.branch }} · {{ row.external_reference || row.source }}</small></div></td>
+        <td><span class="finance-cell-label">الحالة</span><span class="finance-cell-value"><span class="badge" :class="row.status === 'approved' ? 'approved' : 'draft'">{{ statusNames[row.status] }}</span></span></td>
+        <td><span class="finance-cell-label">الأصناف</span><bdi class="finance-cell-value">{{ display(row.totals?.items, 'count') }}</bdi></td>
+        <td v-for="(label, key) in fields" :key="key"><span class="finance-cell-label">{{ label }}</span><bdi class="finance-cell-value" :class="{ negative: Number(row.totals?.[key]) < 0 }">{{ display(row.totals?.[key], key) }}</bdi></td>
+        <td><span class="finance-cell-label">المعتمِد</span><span class="finance-cell-value">{{ row.approved_by || '—' }}</span></td>
       </tr></tbody>
     </table></div>
     <Pagination :meta="meta" :busy="loading" @page="list" />
@@ -312,13 +315,14 @@ onUnmounted(() => {
         </div>
         <button v-if="editable && images.length && !showOcr" type="button" @click="showOcr = true">قراءة صور الكاشير تلقائيًا</button>
         <ItemProfitOcr v-if="editable && showOcr" :key="report.uuid" :photos="images" :branch="report.branch_uuid" :apply="applyOcr" />
-        <div v-if="report.lines" class="table-wrap"><table aria-label="أسطر مراجعة التقرير">
+        <div v-if="report.lines" class="table-wrap finance-responsive-wrap"><table class="finance-responsive-table" aria-label="أسطر مراجعة التقرير">
           <thead><tr><th>اسم الصنف</th><th>الكمية</th><th>السعر</th><th>تكلفة الإنتاج</th><th>المبيعات</th><th>التكلفة</th><th>الربح</th><th>الحالة</th></tr></thead>
           <tbody><tr v-for="line in lines" :key="line.position">
             <td>
+              <span class="finance-cell-label">الصنف</span><div class="finance-cell-value line-controls">
               <template v-if="editable">
                 <input v-model.trim="line.extracted_name" maxlength="240" aria-label="اسم الكاشير" placeholder="اسم الكاشير">
-                <small v-if="line.extracted_quantity != null">الكمية المستخرجة: {{ line.extracted_quantity }}</small>
+                <small v-if="line.extracted_quantity != null">الكمية المستخرجة <bdi>{{ display(line.extracted_quantity, 'quantity', true) }}</bdi></small>
                 <select v-model="line.item_uuid" aria-label="الصنف المطابق" @change="line.name = items.find(item => item.uuid === line.item_uuid)?.name">
                   <option value="">اختر الصنف</option>
                   <option v-if="line.item_uuid && !items.some(item => item.uuid === line.item_uuid)" :value="line.item_uuid">{{ line.name }}</option>
@@ -329,13 +333,14 @@ onUnmounted(() => {
                   type="button" :disabled="busy" @click="saveAlias(line)">حفظ اسم بديل</button>
               </template>
               <template v-else>{{ line.name || line.extracted_name || '—' }}</template>
+              </div>
             </td>
-            <td><input v-if="editable" :value="line.quantity" inputmode="decimal" aria-label="الكمية المباعة" @input="line.quantity = normalizeAmountInput($event)"><template v-else>{{ line.quantity }}</template></td>
-            <td v-for="key in ['sale_price','production_cost','sales','cost','profit']" :key="key">{{ display(lineValues.get(line.position)?.[key], key) }}</td>
-            <td><label v-if="editable"><input v-model="line.excluded" type="checkbox"> مستبعد</label><template v-else>{{ line.excluded ? 'مستبعد' : 'مشمول' }}</template></td>
+            <td><span class="finance-cell-label">الكمية</span><div class="finance-cell-value"><input v-if="editable" :value="line.quantity" dir="ltr" inputmode="decimal" aria-label="الكمية المباعة" @input="line.quantity = normalizeAmountInput($event)"><bdi v-else>{{ display(line.quantity, 'quantity', true) }}</bdi></div></td>
+            <td v-for="(label, key) in priceFields" :key="key" :class="{ negative: Number(lineValues.get(line.position)?.[key]) < 0 }"><span class="finance-cell-label">{{ label }}</span><bdi class="finance-cell-value">{{ display(lineValues.get(line.position)?.[key], key) }}</bdi></td>
+            <td><span class="finance-cell-label">الحالة</span><div class="finance-cell-value"><label v-if="editable" class="check"><input v-model="line.excluded" type="checkbox"> مستبعد</label><template v-else>{{ line.excluded ? 'مستبعد' : 'مشمول' }}</template></div></td>
           </tr></tbody>
         </table></div>
-        <dl v-if="totals" class="report-totals"><div v-for="(label, key) in fields" :key="key"><dt>{{ label }}</dt><dd>{{ display(totals[key], key) }}</dd></div></dl>
+        <dl v-if="totals" class="report-totals"><div v-for="(label, key) in fields" :key="key"><dt>{{ label }}</dt><dd :class="{ negative: Number(totals[key]) < 0 }"><bdi>{{ display(totals[key], key) }}</bdi></dd></div></dl>
         <p v-if="editable && totals && !totals.complete" class="muted">الإجماليات جزئية حتى اكتمال مطابقة الأسطر والكميات.</p>
         <div class="actions">
           <button v-if="editable" class="primary" type="button" :disabled="busy || !dirty" @click="saveReview">حفظ المراجعة</button>
@@ -368,11 +373,11 @@ onUnmounted(() => {
     </div><div class="modal-actions"><button class="primary" :disabled="busy">تأكيد</button></div></form>
   </FinanceModal>
   <FinanceModal v-if="history" title="القيم الموثقة" @close="history = null">
-    <div class="modal-body"><p>قبل: {{ statusNames[history.before?.status] || history.before?.report || '—' }} · {{ history.before?.totals?.profit ?? '—' }}</p>
-      <p>بعد: {{ statusNames[history.after?.status] || '—' }} · {{ history.after?.totals?.profit ?? '—' }}</p>
+    <div class="modal-body"><p>قبل: {{ statusNames[history.before?.status] || history.before?.report || '—' }} · <bdi>{{ display(history.before?.totals?.profit) }}</bdi></p>
+      <p>بعد: {{ statusNames[history.after?.status] || '—' }} · <bdi>{{ display(history.after?.totals?.profit) }}</bdi></p>
       <section v-for="(snapshot, label) in { 'الأسطر السابقة': history.before, 'الأسطر الجديدة': history.after }" :key="label">
         <template v-if="snapshot?.lines"><h3>{{ label }}</h3><p>{{ snapshot.sales_from }} – {{ snapshot.sales_to }}</p>
-          <ul><li v-for="line in snapshot.lines" :key="line.position">{{ line.name || line.extracted_name }} · {{ line.quantity }} · {{ line.sale_price }} · {{ line.production_cost }} <small v-if="line.excluded">(مستبعد)</small></li></ul>
+          <ul><li v-for="line in snapshot.lines" :key="line.position">{{ line.name || line.extracted_name }} · <bdi>{{ display(line.quantity, 'quantity', true) }}</bdi> · <bdi>{{ display(line.sale_price) }}</bdi> · <bdi>{{ display(line.production_cost) }}</bdi> <small v-if="line.excluded">(مستبعد)</small></li></ul>
         </template>
       </section>
     </div>
@@ -386,9 +391,11 @@ onUnmounted(() => {
 .report-panel img { display: block; max-width: 100%; max-height: 30rem; object-fit: contain; }
 .report-previews { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .5rem; }
 .report-previews img { max-height: 10rem; }
-.report-totals { display: flex; flex-wrap: wrap; gap: 1rem; }
+.report-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: .5rem; }
+.report-totals > div { background: #f8f0e8; border-radius: 8px; padding: .65rem; min-width: 0; }
 .report-totals dd { margin: 0; font-weight: 700; }
 .report-panel table input, .report-panel table select { min-width: 6rem; }
 .report-panel table input[type=checkbox] { min-width: 0; width: auto; }
+.line-controls { display: grid; gap: .35rem; }
 @media (max-width: 760px) { .report-layout { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -6,6 +6,8 @@ import { useFinanceSession } from '../session'
 import { errorMessage } from '../utils'
 import Pagination from '../components/Pagination.vue'
 import ItemProfitTrend from '../components/ItemProfitTrend.vue'
+import ItemProfitRanking from '../components/ItemProfitRanking.vue'
+import { formatItemProfit as display } from '../itemProfitFormat'
 
 const props = defineProps({ mode: { type: String, required: true } })
 const route = useRoute()
@@ -26,6 +28,8 @@ const fields = { sales: 'المبيعات المقدّرة', cost: 'تكلفة �
 const itemColumns = { name: 'الصنف', category: 'التصنيف', quantity: 'الكمية', sales: 'المبيعات', cost: 'تكلفة الإنتاج',
   profit: 'ربح الأصناف', margin: 'الهامش', average_profit: 'متوسط الربح', contribution: 'المساهمة' }
 const rankingTitles = { best_sellers: 'الأكثر مبيعًا', best_profit: 'الأعلى ربحًا', least_profit: 'الأقل ربحًا', losses: 'الأصناف الخاسرة' }
+const rankingIcons = { best_sellers: 'chart-column', best_profit: 'wallet', least_profit: 'history', losses: 'wallet' }
+const statIcons = { sales: 'wallet', cost: 'tags', profit: 'chart-column', margin: 'badge-percent', quantity: 'store', items: 'boxes' }
 const amountLabels = { sale_price: 'سعر البيع', production_cost: 'تكلفة الإنتاج' }
 const periods = computed(() => ['today', 'week', 'month'].includes(filters.preset))
 const currentScope = computed(() => {
@@ -34,12 +38,6 @@ const currentScope = computed(() => {
 })
 const itemLink = item => ({ path: '/item-profits/analytics/' + item.uuid, query: currentScope.value })
 const dateRange = ({ from, to }) => from == null ? 'جميع الفترات' : from === to ? from : `${from} – ${to}`
-
-function display(value, key) {
-  if (value == null) return '—'
-  const text = String(value).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')
-  return ['margin', 'contribution', 'percent'].includes(key) ? text + '%' : text
-}
 
 function params() {
   const { branch_uuid, preset, from, to, q, category, kind, sort, direction, compare, compare_from, compare_to } = filters
@@ -151,62 +149,59 @@ onUnmounted(() => request?.abort())
   </form>
   <p v-else class="notice">لا يوجد فرع متاح لهذا الحساب.</p>
   <p v-if="error" class="notice danger" role="alert">{{ error }}</p>
-  <p v-if="busy" role="status" class="muted">جارٍ تحميل التحليل…</p>
+  <p v-if="busy" role="status" class="loading card">جارٍ تحميل التحليل…</p>
   <template v-if="data">
     <div class="analytics-context">
       <p><bdi>{{ dateRange(data.period) }}</bdi> · توقيت السعودية. يبدأ الأسبوع يوم الأحد.</p>
       <button v-if="canExport && !viewItem" type="button" :disabled="exporting || busy" @click="download(mode === 'list' ? 'items' : 'reports')">تصدير CSV {{ mode === 'list' ? 'للتحليل' : 'للتقارير المعتمدة' }}</button>
     </div>
     <p class="notice">يُحتسب التقرير الممتد مرة واحدة إذا كانت فترة مبيعاته كاملة داخل الفلتر. يظهر على المخطط بنطاقه الفعلي. لذلك قد تختلف نتيجة فترة كاملة عن مجموع أيامها.
-      <template v-if="data.partial"> تقارير معتمدة متداخلة مع الفلتر استُبعدت: {{ data.partial }}.</template>
-      <template v-if="data.multi_day"> تقارير ممتدة مشمولة: {{ data.multi_day }}.</template>
+      <template v-if="data.partial"> تقارير معتمدة متداخلة مع الفلتر استُبعدت <bdi>{{ display(data.partial, 'count') }}</bdi>.</template>
+      <template v-if="data.multi_day"> تقارير ممتدة مشمولة <bdi>{{ display(data.multi_day, 'count') }}</bdi>.</template>
     </p>
-    <div v-if="mode !== 'list'" class="stats-grid">
-      <article v-for="(title, key) in fields" v-show="key !== 'items' || mode === 'dashboard'" :key="key" class="card stat">
-        <div>{{ title }}</div><strong><bdi>{{ display(data.totals[key], key) }}</bdi></strong>
-      </article>
-      <template v-if="mode === 'dashboard'">
-        <article class="card stat"><div>التقارير المعتمدة</div><strong>{{ data.approved }}</strong></article>
-        <article class="card stat"><div>التقارير غير المكتملة</div><strong>{{ data.incomplete }}</strong><small>مسودات تنتظر الاعتماد</small></article>
-      </template>
-    </div>
+    <section v-if="mode !== 'list'" class="card dashboard-period-card profit-overview" aria-label="مؤشرات الفترة">
+      <div class="dashboard-period-heading"><h3>ملخص أرباح الأصناف</h3><FinanceIcon name="chart-column" /></div>
+      <div class="stats-grid profit-stats">
+        <article v-for="(title, key) in fields" v-show="key !== 'items' || mode === 'dashboard'" :key="key" class="card stat">
+          <div><span>{{ title }}</span><span class="stat-symbol"><FinanceIcon :name="statIcons[key]" /></span></div>
+          <strong :class="{ negative: Number(data.totals[key]) < 0 }"><bdi>{{ display(data.totals[key], key, viewItem) }}</bdi></strong>
+        </article>
+        <template v-if="mode === 'dashboard'">
+          <article class="card stat"><div><span>التقارير المعتمدة</span><span class="stat-symbol"><FinanceIcon name="badge-check" /></span></div><strong><bdi>{{ display(data.approved, 'count') }}</bdi></strong></article>
+          <article class="card stat"><div><span>التقارير غير المكتملة</span><span class="stat-symbol"><FinanceIcon name="history" /></span></div><strong><bdi>{{ display(data.incomplete, 'count') }}</bdi></strong></article>
+        </template>
+      </div>
+    </section>
     <ItemProfitTrend v-if="data.trend" :entries="data.trend" />
     <template v-if="mode === 'dashboard'">
       <section v-if="data.comparison" class="card analytics-section">
-        <h3>مقارنة مع <bdi>{{ dateRange(data.comparison.period) }}</bdi></h3>
-        <div class="table-wrap"><table><thead><tr><th>المؤشر</th><th>الحالية</th><th>السابقة</th><th>التغير</th><th>نسبة التغير</th></tr></thead>
+        <div class="dashboard-period-heading"><h3>مقارنة مع <bdi>{{ dateRange(data.comparison.period) }}</bdi></h3><FinanceIcon name="history" /></div>
+        <div class="table-wrap finance-responsive-wrap"><table class="finance-responsive-table"><thead><tr><th>المؤشر</th><th>الحالية</th><th>السابقة</th><th>التغير</th><th>نسبة التغير</th></tr></thead>
           <tbody><tr v-for="(row, key) in data.comparison.metrics" :key="key"><th>{{ fields[key] }}</th>
-            <td><bdi>{{ display(data.totals[key]) }}</bdi></td><td><bdi>{{ display(row.previous) }}</bdi></td>
-            <td><bdi>{{ display(row.change) }}</bdi></td><td><bdi>{{ display(row.percent, 'percent') }}</bdi></td>
+            <td><span class="finance-cell-label">الحالية</span><bdi class="finance-cell-value">{{ display(data.totals[key], key) }}</bdi></td>
+            <td><span class="finance-cell-label">السابقة</span><bdi class="finance-cell-value">{{ display(row.previous, key) }}</bdi></td>
+            <td :class="{ negative: Number(row.change) < 0 }"><span class="finance-cell-label">التغير</span><bdi class="finance-cell-value">{{ display(row.change, key) }}</bdi></td>
+            <td><span class="finance-cell-label">نسبة التغير</span><bdi class="finance-cell-value">{{ display(row.percent, 'percent') }}</bdi></td>
           </tr></tbody></table></div>
         <small>تعرض النسبة عند وجود أساس غير صفري، وتُقاس إلى القيمة المطلقة للفترة السابقة.</small>
       </section>
       <div class="rankings">
-        <section v-for="(rows, key) in data.rankings" :key="key" class="card analytics-section">
-          <h3>{{ rankingTitles[key] }}</h3>
-          <p v-if="!rows.length" class="muted">لا توجد أصناف لهذه القائمة.</p>
-          <ol v-else><li v-for="item in rows" :key="item.uuid"><RouterLink :to="itemLink(item)">{{ item.name }}</RouterLink>
-            <bdi>{{ display(key === 'best_sellers' ? item.quantity : item.profit) }}</bdi></li></ol>
-        </section>
+        <ItemProfitRanking v-for="(rows, key) in data.rankings" :key="key" :title="rankingTitles[key]"
+          :icon="rankingIcons[key]" :field="key === 'best_sellers' ? 'quantity' : 'profit'" :rows="rows" :item-link="itemLink" />
       </div>
-      <section class="card analytics-section">
-        <h3>تحليل تصنيفات التقارير المعتمدة</h3>
-        <div class="table-wrap"><table><thead><tr><th>التصنيف</th><th>الكمية</th><th>المبيعات</th><th>التكلفة</th><th>الأرباح</th></tr></thead>
-          <tbody><tr v-for="row in data.categories" :key="row.category ?? ''"><th>{{ row.category ?? 'غير مصنف' }}</th>
-            <td v-for="key in ['quantity','sales','cost','profit']" :key="key"><bdi>{{ display(row[key]) }}</bdi></td></tr></tbody>
-        </table></div>
-        <p v-if="!data.categories.length" class="muted">لا توجد مبيعات معتمدة للفترة المختارة.</p>
-      </section>
+      <ItemProfitRanking class="category-ranking" title="تحليل تصنيفات التقارير المعتمدة" icon="tags" :rows="data.categories" />
     </template>
     <template v-if="mode === 'list'">
       <section class="card analytics-section">
-        <div class="table-wrap"><table aria-label="تحليل الأصناف">
+        <div class="table-wrap finance-responsive-wrap"><table class="finance-responsive-table" aria-label="تحليل الأصناف">
           <thead><tr><th v-for="(title, key) in itemColumns" :key="key" :aria-sort="applied.sort === key ? (applied.direction === 'asc' ? 'ascending' : 'descending') : undefined">
             <button type="button" :disabled="busy" @click="sort(key)">{{ title }}</button>
           </th></tr></thead>
           <tbody><tr v-for="row in data.rows.data" :key="row.uuid">
-            <td><RouterLink :to="itemLink(row)">{{ row.name }}</RouterLink></td><td>{{ row.category ?? 'غير مصنف' }}</td>
-            <td v-for="key in ['quantity','sales','cost','profit','margin','average_profit','contribution']" :key="key"><bdi>{{ display(row[key], key) }}</bdi></td>
+            <td><span class="finance-cell-label">الصنف</span><RouterLink class="finance-cell-value" :to="itemLink(row)">{{ row.name }}</RouterLink></td>
+            <td><span class="finance-cell-label">التصنيف</span><span class="finance-cell-value">{{ row.category ?? 'غير مصنف' }}</span></td>
+            <td v-for="key in ['quantity','sales','cost','profit','margin','average_profit','contribution']" :key="key"
+              :class="{ negative: Number(row[key]) < 0 }"><span class="finance-cell-label">{{ itemColumns[key] }}</span><bdi class="finance-cell-value">{{ display(row[key], key, true) }}</bdi></td>
           </tr></tbody>
         </table></div>
         <p v-if="!data.rows.data.length" class="muted">لا توجد أصناف تطابق الفلاتر.</p>
@@ -230,7 +225,8 @@ onUnmounted(() => request?.abort())
         <h3>التقارير التي ظهر فيها الصنف</h3>
         <div class="table-wrap"><table><thead><tr><th>التقرير</th><th>فترة المبيعات</th><th>الكمية</th><th>المبيعات</th><th>التكلفة</th><th>الربح</th></tr></thead>
           <tbody><tr v-for="row in data.reports.data" :key="row.uuid"><td><RouterLink :to="'/item-profits/reports/' + row.uuid">{{ row.reference }}</RouterLink></td>
-            <td><bdi>{{ dateRange(row) }}</bdi></td><td v-for="key in ['quantity','sales','cost','profit']" :key="key"><bdi>{{ display(row[key]) }}</bdi></td>
+            <td><bdi>{{ dateRange(row) }}</bdi></td><td v-for="key in ['quantity','sales','cost','profit']" :key="key"
+              :class="{ negative: Number(row[key]) < 0 }"><bdi>{{ display(row[key], key, true) }}</bdi></td>
           </tr></tbody></table></div>
         <p v-if="!data.reports.data.length" class="muted">لا توجد تقارير معتمدة لهذا الصنف في الفترة.</p>
         <Pagination :meta="data.reports" @page="load" />
@@ -246,8 +242,26 @@ onUnmounted(() => request?.abort())
 .analytics-section { margin-block: .75rem; padding: 1rem; min-width: 0; }
 .analytics-section a { color: var(--primary); text-decoration: underline; }
 .rankings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
-.rankings ol { padding-inline-start: 1.4rem; }
-.rankings li { padding: .3rem; overflow-wrap: anywhere; }
-.rankings ol bdi { margin-inline-start: .65rem; font-weight: 700; }
-@media (max-width: 650px) { .rankings { grid-template-columns: minmax(0, 1fr); } }
+.category-ranking { margin-block-start: .75rem; }
+.profit-overview { padding: clamp(.8rem, 2vw, 1.4rem); }
+.profit-stats { margin: 0; grid-auto-rows: 1fr; }
+.profit-stats .stat { display: flex; flex-direction: column; min-width: 0; }
+.profit-stats .stat > div { align-items: flex-start; gap: .4rem; min-height: 2rem; }
+.profit-stats .stat-symbol { flex: none; }
+.profit-stats .stat strong { margin-block-start: auto; padding-block-start: .55rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.profit-stats strong.negative { color: #a23a3a; }
+@media (max-width: 650px) {
+  .rankings { grid-template-columns: minmax(0, 1fr); }
+  .profit-stats .stat { padding: .625rem; }
+  .profit-stats .stat-symbol { width: 1.5rem; height: 1.5rem; }
+  .profit-stats strong { font-size: 1rem; }
+}
+@media (max-width: 1024px) {
+  .finance-responsive-table[aria-label="تحليل الأصناف"] thead {
+    position: static; display: block; width: auto; height: auto; clip-path: none; white-space: normal; margin-block-end: .75rem;
+  }
+  .finance-responsive-table[aria-label="تحليل الأصناف"] thead tr { display: flex; gap: .25rem; flex-wrap: wrap; padding: 0; border: 0; }
+  .finance-responsive-table[aria-label="تحليل الأصناف"] thead th { background: none; padding: 0; }
+  .finance-responsive-table[aria-label="تحليل الأصناف"] thead button { padding-inline: .45rem; font-size: .75rem; }
+}
 </style>

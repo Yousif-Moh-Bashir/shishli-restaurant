@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { formatItemProfit as display } from '../itemProfitFormat'
 
 const props = defineProps({ entries: Array })
 const series = [
@@ -25,7 +26,7 @@ const scale = computed(() => (props.entries ?? []).reduce((max, row) =>
             <div v-for="field in series" :key="field.key" class="track">
               <div :class="[field.key, { negative: Number(row[field.key]) < 0 }]"
                 :style="{ height: Math.abs(Number(row[field.key])) / scale * 48 + '%' }"
-                :title="`${field.label}: ${row[field.key]}`" />
+                :title="`${field.label} · ${display(row[field.key])}`" />
             </div>
           </div>
           <span>{{ row.from }}<template v-if="row.from !== row.to"><br>{{ row.to }}</template></span>
@@ -35,7 +36,7 @@ const scale = computed(() => (props.entries ?? []).reduce((max, row) =>
         <summary>قيم المخطط</summary>
         <div class="table-wrap"><table><thead><tr><th>فترة المبيعات</th><th v-for="field in series" :key="field.key">{{ field.label }}</th></tr></thead>
           <tbody><tr v-for="row in entries" :key="row.from + row.to"><td>{{ row.from }}<span v-if="row.from !== row.to"> – {{ row.to }}</span></td>
-            <td v-for="field in series" :key="field.key" dir="ltr">{{ row[field.key] }}</td>
+            <td v-for="field in series" :key="field.key" :class="{ negative: Number(row[field.key]) < 0 }"><bdi>{{ display(row[field.key]) }}</bdi></td>
           </tr></tbody>
         </table></div>
       </details>
@@ -54,7 +55,8 @@ const scale = computed(() => (props.entries ?? []).reduce((max, row) =>
 .track { width: 1.15rem; position: relative; background: linear-gradient(transparent 49.5%, #cdbcb3 49.5%, #cdbcb3 50.5%, transparent 50.5%); }
 .track > div { position: absolute; bottom: 50%; width: .88rem; border-radius: 2px; }
 .track .negative { top: 50%; bottom: auto; }
-.sales { background: #873b53; }
-.cost { background: #bb8637; }
-.profit { background: #31735b; }
+.sales { background: var(--primary); }
+.cost { background: var(--gold); }
+.profit { background: var(--green); }
+.track .negative { background: #a23a3a; }
 </style>

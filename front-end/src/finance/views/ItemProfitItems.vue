@@ -1,4 +1,5 @@
 <script setup>
+import { formatItemProfit as display } from '../itemProfitFormat'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { itemProfitsApi } from '../itemProfitsApi'
 import { useFinanceSession } from '../session'
@@ -109,11 +110,11 @@ onMounted(load)
         <tbody>
           <tr v-for="row in rows" :key="row.uuid">
             <td><span class="finance-cell-label">الصنف</span><div class="finance-cell-value">{{ row.name }}<small>{{ row.category }}</small><small v-if="row.aliases.length">{{ row.aliases.join('، ') }}</small></div></td>
-            <td><span class="finance-cell-label">البيع</span><span class="finance-cell-value">{{ row.sale_price }} ر.س</span></td>
-            <td><span class="finance-cell-label">التكلفة</span><span class="finance-cell-value">{{ row.production_cost }} ر.س</span></td>
-            <td><span class="finance-cell-label">الربح</span><span class="finance-cell-value">{{ row.unit_profit }} ر.س</span></td>
-            <td><span class="finance-cell-label">الهامش</span><span class="finance-cell-value">{{ row.margin === null ? 'غير قابل للحساب' : row.margin + '%' }}</span></td>
-            <td><span class="finance-cell-label">الحالة</span><span class="finance-cell-value">{{ row.is_active ? 'نشط' : 'غير نشط' }}</span></td>
+            <td><span class="finance-cell-label">البيع</span><bdi class="finance-cell-value money">{{ display(row.sale_price) }}</bdi></td>
+            <td><span class="finance-cell-label">التكلفة</span><bdi class="finance-cell-value">{{ display(row.production_cost) }}</bdi></td>
+            <td><span class="finance-cell-label">الربح</span><bdi class="finance-cell-value money" :class="{ negative: Number(row.unit_profit) < 0 }">{{ display(row.unit_profit) }}</bdi></td>
+            <td><span class="finance-cell-label">الهامش</span><bdi class="finance-cell-value">{{ row.margin === null ? 'غير قابل للحساب' : display(row.margin, 'margin') }}</bdi></td>
+            <td><span class="finance-cell-label">الحالة</span><span class="finance-cell-value"><span class="badge" :class="row.is_active ? 'approved' : 'draft'">{{ row.is_active ? 'نشط' : 'غير نشط' }}</span></span></td>
             <td><span class="finance-cell-label">آخر تعديل</span><span class="finance-cell-value">{{ formatDate(row.updated_at) }}</span></td>
             <td><div class="actions"><button v-if="canEdit" type="button" @click="open(row)">تعديل</button><button type="button" @click="loadHistory(row)">سجل الأسعار والتكاليف</button></div></td>
           </tr>
@@ -147,7 +148,7 @@ onMounted(load)
       <section v-for="(label, field) in historyLabels" :key="field">
         <h3>{{ label }}</h3>
         <ul><li v-for="entry in history?.[field]?.data" :key="entry.effective_from">
-          {{ entry.amount }} ر.س · من {{ formatDate(entry.effective_from) }} إلى {{ entry.effective_until ? formatDate(entry.effective_until) : 'الآن' }}
+          <bdi class="money">{{ display(entry.amount) }}</bdi> · من {{ formatDate(entry.effective_from) }} إلى {{ entry.effective_until ? formatDate(entry.effective_until) : 'الآن' }}
           <small v-if="entry.reason"> · {{ entry.reason }}</small>
         </li></ul>
         <Pagination :meta="history?.[field]" :busy="historyLoading" @page="page => loadHistory(historyRow, field, page)" />
