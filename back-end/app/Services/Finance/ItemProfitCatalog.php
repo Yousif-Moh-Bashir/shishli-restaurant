@@ -1,0 +1,159 @@
+<?php
+
+namespace App\Services\Finance;
+
+use App\Models\User;
+use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Normalizer;
+
+class ItemProfitCatalog
+{
+    private const AMOUNTS = [
+        'sale_price' => 'item_profit_sale_prices',
+        'production_cost' => 'item_profit_production_costs',
+    ];
+
+    public function __construct(private FinanceAccess $access) {}
+
+    private function db(): ConnectionInterface
+    {
+        return DB::connection('item_profits');
+    }
+
+    public function index(Request $request, array $filters): mixed
+    {
+        $db = $this->db();
+        $branch = $this->access->branch($request->user(), $filters['branch_uuid']);
+        $query = $db->table('item_profit_items as items')->where('items.branch_id', $branch->id);
+        foreach (self::AMOUNTS as $field => $table) {
+            $query->join("$table as $field", function ($join) use ($field): void {
+                $join->on("$field.item_id", '=', 'items.id')->whereNull("$field.effective_until");
+            });
+        }
+        if (! empty($filters['q'])) {
+            $term = '%'.$filters['q'].'%';
+            $query->where(function (Builder $query) use ($term): void {
+                $query->where('items.name', 'like', $term)->orWhere('items.category', 'like', $term)
+                    ->orWhereExists(fn (Builder $aliases) => $aliases->from('item_profit_item_aliases')
+                        ->whereColumn('item_id', 'items.id')->where('is_active', true)->where('name', 'like', $term));
+            });
+        }
+        if (! empty($filters['category'])) {
+            $query->where('items.category', $filters['category']);
+        }
+        if (! empty($filters['status'])) {
+            $query->where('items.is_active', $filters['status'] === 'active');
+        }
+        $sort = match ($filters['sort'] ?? 'name') {
+            'updated_at' => 'items.updated_at',
+            'sale_price' => 'sale_price.amount',
+            'production_cost' => 'production_cost.amount',
+            default => 'items.name',
+        };
+        $items = $query->select('items.*', 'sale_price.amount as sale_price', 'production_cost.amount as production_cost')
+            ->orderBy($sort, $filters['direction'] ?? 'asc')->orderBy('items.id')->paginate(25);
+        $aliases = $db->table('item_profit_item_aliases')->whereIn('item_id', $items->pluck('id'))
+            ->where('is_primary', false)->where('is_active', true)->orderBy('id')->get()->groupBy('item_id');
+
+        return $items->through(fn ($item) => $this->present($item, $aliases->get($item->id, collect())->pluck('name')->all()));
+    }
+
+    public function history(User $actor, string $uuid): array
+    {
+        $item = $this->find($actor, $uuid)->firstOrFail();
+        $history = [];
+        foreach (self::AMOUNTS as $field => $table) {
+            $history[$field] = $this->db()->table($table)->where('item_id', $item->id)
+                ->orderByDesc('effective_from')->paginate(20, ['amount', 'effective_from', 'effective_until', 'reason'], $field.'_page');
+        }
+
+        return $history;
+    }
+
+    public function save(User $actor, array $data, ?string $uuid = null): array
+    {
+        $db = $this->db();
+        try {
+            return $db->transaction(function () use ($db, $actor, $data, $uuid): array {
+                $item = $uuid ? $this->find($actor, $uuid)->lockForUpdate()->firstOrFail() : null;
+                abort_if($item && $item->version !== (int) $data['version'], 409, 'تغيّر الصنف. أعد تحميل القائمة.');
+                $branchId = $item->branch_id ?? $this->access->branch($actor, $data['branch_uuid'])->id;
+                $time = now('UTC')->format('Y-m-d H:i:s.u');
+                $values = [
+                    'name' => $data['name'], 'category' => $data['category'], 'is_active' => $data['is_active'],
+                    'updated_at' => $time, 'version' => ($item->version ?? 0) + 1,
+                ];
+                $uuid ??= (string) Str::uuid();
+                $id = $item->id ?? $db->table('item_profit_items')->insertGetId([
+                    ...$values, 'uuid' => $uuid, 'branch_id' => $branchId, 'created_at' => $time,
+                ]);
+                if ($item) {
+                    $db->table('item_profit_items')->where('id', $id)->update($values);
+                }
+                $this->saveAliases($id, $branchId, $data['name'], $data['aliases']);
+                foreach (self::AMOUNTS as $field => $table) {
+                    $amount = Money::decimal(Money::cents($data[$field]));
+                    $current = $db->table($table)->where('item_id', $id)->whereNull('effective_until')->first();
+                    if ($current?->amount !== $amount) {
+                        if ($current) {
+                            abort_unless($time > $current->effective_from, 409, 'أعد المحاولة لتسجيل وقت سريان أحدث.');
+                            $db->table($table)->where('id', $current->id)->update(['effective_until' => $time]);
+                        }
+                        $db->table($table)->insert(['item_id' => $id, 'amount' => $amount, 'effective_from' => $time,
+                            'changed_by' => $actor->id, 'reason' => $data['reason'] ?? null]);
+                    }
+                    $values[$field] = $amount;
+                }
+
+                return $this->present((object) [...$values, 'uuid' => $uuid], $data['aliases']);
+            }, 3);
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['aliases' => 'اسم الصنف أو أحد أسمائه البديلة مسجل في الفرع.']);
+        }
+    }
+
+    private function find(User $actor, string $uuid): Builder
+    {
+        return $this->db()->table('item_profit_items')->where('uuid', $uuid)
+            ->whereIn('branch_id', $this->access->branches($actor)->pluck('id'));
+    }
+
+    private function saveAliases(int $itemId, int $branchId, string $name, array $aliases): void
+    {
+        $query = $this->db()->table('item_profit_item_aliases');
+        $query->where('item_id', $itemId)->update(['is_active' => false]);
+        $keys = [];
+        foreach ([$name, ...$aliases] as $index => $alias) {
+            $normalized = mb_strtolower(preg_replace('/\s+/u', ' ', trim(Normalizer::normalize($alias, Normalizer::FORM_KC) ?: $alias)));
+            $key = hash('sha256', $normalized);
+            if (isset($keys[$key])) {
+                throw ValidationException::withMessages(['aliases' => 'توجد أسماء متكررة داخل الصنف.']);
+            }
+            $keys[$key] = true;
+            $this->db()->table('item_profit_item_aliases')->updateOrInsert(
+                ['item_id' => $itemId, 'branch_id' => $branchId, 'match_key' => $key],
+                ['name' => $alias, 'is_primary' => $index === 0, 'is_active' => true],
+            );
+        }
+    }
+
+    private function present(object $item, array $aliases): array
+    {
+        $price = Money::cents($item->sale_price);
+        $profit = $price - Money::cents($item->production_cost);
+        $margin = $price === 0 ? null : Money::decimal(($profit < 0 ? -1 : 1) * intdiv(abs($profit) * 10000 + intdiv($price, 2), $price));
+
+        return [
+            'uuid' => $item->uuid, 'name' => $item->name, 'category' => $item->category,
+            'aliases' => $aliases, 'is_active' => (bool) $item->is_active, 'version' => $item->version,
+            'sale_price' => $item->sale_price, 'production_cost' => $item->production_cost,
+            'unit_profit' => Money::decimal($profit), 'margin' => $margin, 'updated_at' => $item->updated_at,
+        ];
+    }
+}

@@ -15,6 +15,7 @@ Route::post('v1/finance/login', LoginController::class)->middleware('throttle:lo
 Route::prefix('v1/finance')->name('finance.')->middleware(['auth:sanctum', 'permission:finance.access', EnsureFinanceToken::class, 'throttle:60,1'])->group(function (): void {
     Route::post('logout', LogoutController::class)->name('logout');
     Route::get('me', [SettingsController::class, 'bootstrap'])->name('me');
+    require __DIR__.'/item-profits.php';
     Route::get('revenues', [RevenueController::class, 'index'])->middleware('permission:finance.revenues.view')->name('revenues.index');
     Route::post('revenues', [RevenueController::class, 'store'])->middleware('permission:finance.revenues.create')->name('revenues.store');
     Route::get('revenues/{uuid}', [RevenueController::class, 'show'])->whereUuid('uuid')->middleware('permission:finance.revenues.view')->name('revenues.show');

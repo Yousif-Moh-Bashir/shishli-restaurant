@@ -8,6 +8,7 @@ import Settings from './views/Settings.vue'
 import Users from './views/Users.vue'
 import Audit from './views/Audit.vue'
 import AccessDenied from './views/AccessDenied.vue'
+const itemProfits = () => import('./views/ItemProfitItems.vue')
 
 export const router = createRouter({ history: createWebHistory(), routes: [
   { path: '/login', component: Login, meta: { public: true } },
@@ -21,17 +22,19 @@ export const router = createRouter({ history: createWebHistory(), routes: [
   { path: '/settings', component: Settings, props: { kind: 'sources' }, meta: { permission: 'settings.manage', title: 'الإعدادات المالية' } },
   { path: '/users', component: Users, meta: { permission: 'users.manage', title: 'المستخدمون والصلاحيات' } },
   { path: '/audit', component: Audit, meta: { permission: 'audit.view', title: 'سجل التدقيق' } },
+  { path: '/item-profits', component: itemProfits, meta: { anyPermissions: ['item_profits.view', 'item_profits.catalog.manage'], title: 'أرباح الأصناف' } },
+  { path: '/item-profits/items', component: itemProfits, meta: { anyPermissions: ['item_profits.view', 'item_profits.catalog.manage'], title: 'إدارة أصناف الأرباح' } },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ] })
 router.beforeEach(async to => {
   const session = useFinanceSession()
   if (to.path === '/forbidden') return true
   if (to.meta.public) return session.ready ? '/revenues' : true
-  if (!session.token) return '/login'
+  if (!session.token) return to.path.startsWith('/item-profits') ? { path: '/login', query: { next: to.path } } : '/login'
   if (!session.ready) {
     try { await session.load() } catch (error) { if ([401, 403].includes(error.response?.status)) session.clear(); return '/login' }
   }
-  if (to.meta.permission && !session.can(to.meta.permission)) {
+  if ((to.meta.permission && !session.can(to.meta.permission)) || (to.meta.anyPermissions && !to.meta.anyPermissions.some(p => session.can(p)))) {
     return session.can('revenues.view') && to.path !== '/revenues' ? '/revenues' : '/forbidden'
   }
 })

@@ -1,16 +1,22 @@
 <script setup>
 import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useFinanceSession } from '../session'
 import { errorMessage } from '../utils'
 import FieldErrors from '../components/FieldErrors.vue'
 import logo from '../../assets/images/logo/shishli-logo.webp'
-const session = useFinanceSession(), router = useRouter()
+const session = useFinanceSession(), router = useRouter(), route = useRoute()
 const form = reactive({ email: '', password: '' }), busy = ref(false), error = ref(''), errors = ref({})
 async function submit() {
   if (busy.value) return
   busy.value = true; error.value = ''; errors.value = {}
-  try { await session.login(form); await router.replace(session.can('reports.view') ? '/' : '/revenues') }
+  try {
+    await session.login(form)
+    const next = route.query.next
+    const itemAccess = session.can('item_profits.view') || session.can('item_profits.catalog.manage')
+    await router.replace(itemAccess && ['/item-profits', '/item-profits/items'].includes(next)
+      ? next : session.can('reports.view') ? '/' : session.can('revenues.view') ? '/revenues' : itemAccess ? '/item-profits' : '/forbidden')
+  }
   catch (e) { error.value = e.response?.status === 403 ? 'هذا الحساب لا يملك صلاحية الدخول إلى النظام المالي.' : errorMessage(e); errors.value = e.response?.data?.errors || {} }
   finally { busy.value = false; form.password = '' }
 }

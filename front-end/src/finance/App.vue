@@ -6,7 +6,8 @@ import logo from '../assets/images/logo/shishli-logo.webp'
 const session = useFinanceSession(), route = useRoute(), router = useRouter()
 const menuOpen = ref(false), logoutBusy = ref(false)
 const links = [ ['/', 'لوحة التحكم', 'reports.view', 'chart-column'], ['/revenues', 'الإيرادات اليومية', 'revenues.view', 'wallet'], ['/expenses', 'المصروفات', 'expenses.view', 'arrow-up-left'], ['/purchases', 'المشتريات', 'purchases.view', 'shopping-bag'], ['/suppliers', 'الموردون', 'suppliers.view', 'truck'], ['/reports', 'التقارير المالية', 'reports.view', 'chart-column'], ['/users', 'المستخدمون', 'users.manage', 'users'], ['/audit', 'سجل التدقيق', 'audit.view', 'history'], ['/settings', 'الإعدادات', 'settings.manage', 'settings'] ]
-const visible = computed(() => links.filter(l => session.can(l[2])))
+links.push(['/item-profits', 'أرباح الأصناف', ['item_profits.view', 'item_profits.catalog.manage'], 'chart-column'])
+const visible = computed(() => links.filter(([, , permission]) => [permission].flat().some(p => session.can(p))))
 async function logout() { logoutBusy.value = true; try { await session.logout() } catch { /* Local session has been cleared. */ } finally { logoutBusy.value = false; router.replace('/login') } }
 </script>
 <template><RouterView v-if="route.meta.public" /><div v-else class="finance-shell" dir="rtl">
