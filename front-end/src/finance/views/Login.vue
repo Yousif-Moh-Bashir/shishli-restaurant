@@ -14,8 +14,10 @@ async function submit() {
     await session.login(form)
     const next = route.query.next
     const itemAccess = session.can('item_profits.view') || session.can('item_profits.catalog.manage')
-    await router.replace(itemAccess && ['/item-profits', '/item-profits/items'].includes(next)
-      ? next : session.can('reports.view') ? '/' : session.can('revenues.view') ? '/revenues' : itemAccess ? '/item-profits' : '/forbidden')
+    const reportAccess = ['view', 'reports.upload', 'reports.review', 'reports.approve', 'reports.correct'].some(p => session.can(`item_profits.${p}`))
+    const itemLink = typeof next === 'string' && /^\/item-profits(?:\/items|\/reports(?:\/(?:new|[a-f0-9-]{36}))?)?$/.test(next)
+    await router.replace(itemLink ? next : session.can('reports.view') ? '/' : session.can('revenues.view') ? '/revenues'
+      : itemAccess ? '/item-profits' : reportAccess ? '/item-profits/reports' : '/forbidden')
   }
   catch (e) { error.value = e.response?.status === 403 ? 'هذا الحساب لا يملك صلاحية الدخول إلى النظام المالي.' : errorMessage(e); errors.value = e.response?.data?.errors || {} }
   finally { busy.value = false; form.password = '' }

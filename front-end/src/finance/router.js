@@ -9,6 +9,8 @@ import Users from './views/Users.vue'
 import Audit from './views/Audit.vue'
 import AccessDenied from './views/AccessDenied.vue'
 const itemProfits = () => import('./views/ItemProfitItems.vue')
+const itemProfitReports = () => import('./views/ItemProfitReports.vue')
+export const itemProfitReportPermissions = ['view', 'reports.upload', 'reports.review', 'reports.approve', 'reports.correct'].map(p => `item_profits.${p}`)
 
 export const router = createRouter({ history: createWebHistory(), routes: [
   { path: '/login', component: Login, meta: { public: true } },
@@ -24,6 +26,9 @@ export const router = createRouter({ history: createWebHistory(), routes: [
   { path: '/audit', component: Audit, meta: { permission: 'audit.view', title: 'سجل التدقيق' } },
   { path: '/item-profits', component: itemProfits, meta: { anyPermissions: ['item_profits.view', 'item_profits.catalog.manage'], title: 'أرباح الأصناف' } },
   { path: '/item-profits/items', component: itemProfits, meta: { anyPermissions: ['item_profits.view', 'item_profits.catalog.manage'], title: 'إدارة أصناف الأرباح' } },
+  { path: '/item-profits/reports', component: itemProfitReports, meta: { anyPermissions: itemProfitReportPermissions, title: 'تقارير أرباح الأصناف' } },
+  { path: '/item-profits/reports/new', component: itemProfitReports, meta: { permission: 'item_profits.reports.upload', title: 'إضافة تقرير مبيعات' } },
+  { path: '/item-profits/reports/:uuid', component: itemProfitReports, meta: { anyPermissions: itemProfitReportPermissions, title: 'مراجعة تقرير المبيعات' } },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ] })
 router.beforeEach(async to => {

@@ -7,6 +7,7 @@ const session = useFinanceSession(), route = useRoute(), router = useRouter()
 const menuOpen = ref(false), logoutBusy = ref(false)
 const links = [ ['/', 'لوحة التحكم', 'reports.view', 'chart-column'], ['/revenues', 'الإيرادات اليومية', 'revenues.view', 'wallet'], ['/expenses', 'المصروفات', 'expenses.view', 'arrow-up-left'], ['/purchases', 'المشتريات', 'purchases.view', 'shopping-bag'], ['/suppliers', 'الموردون', 'suppliers.view', 'truck'], ['/reports', 'التقارير المالية', 'reports.view', 'chart-column'], ['/users', 'المستخدمون', 'users.manage', 'users'], ['/audit', 'سجل التدقيق', 'audit.view', 'history'], ['/settings', 'الإعدادات', 'settings.manage', 'settings'] ]
 links.push(['/item-profits', 'أرباح الأصناف', ['item_profits.view', 'item_profits.catalog.manage'], 'chart-column'])
+links.push(['/item-profits/reports', 'تقارير الأصناف', ['view', 'reports.upload', 'reports.review', 'reports.approve', 'reports.correct'].map(p => `item_profits.${p}`), 'history'])
 const visible = computed(() => links.filter(([, , permission]) => [permission].flat().some(p => session.can(p))))
 async function logout() { logoutBusy.value = true; try { await session.logout() } catch { /* Local session has been cleared. */ } finally { logoutBusy.value = false; router.replace('/login') } }
 </script>

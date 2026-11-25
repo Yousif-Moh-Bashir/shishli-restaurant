@@ -1,0 +1,347 @@
+<script setup>
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { itemProfitReportsApi as api, itemProfitsApi } from '../itemProfitsApi'
+import { useFinanceSession } from '../session'
+import { errorMessage, normalizeAmountInput, today } from '../utils'
+import FinanceModal from '../components/FinanceModal.vue'
+import FieldErrors from '../components/FieldErrors.vue'
+import Pagination from '../components/Pagination.vue'
+
+const route = useRoute(), router = useRouter(), session = useFinanceSession()
+const can = permission => session.can(`item_profits.reports.${permission}`)
+const report = ref(null), rows = ref([]), meta = ref(null), busy = ref(false), loading = ref(false)
+const error = ref(''), errors = ref({}), notice = ref('')
+const filters = reactive({ branch_uuid: '', status: '', from: '', to: '', q: '' })
+const form = reactive({ branch_uuid: session.branches[0]?.uuid || '', source: 'الكاشير', external_reference: '', sales_from: today(), sales_to: today() })
+const lines = ref([]), images = ref([]), files = ref([]), priced = ref(null), search = ref(''), items = ref([])
+const newItem = ref(null), action = ref(null)
+const history = ref(null)
+const creationKey = crypto.randomUUID()
+const statusNames = { draft: 'مسودة', approved: 'معتمد', replaced: 'مستبدل', cancelled: 'ملغى' }
+const eventNames = { review: 'حفظ المراجعة', approve: 'اعتماد', replace: 'استبدال', correct: 'فتح تصحيح', cancel: 'إلغاء' }
+const fields = { quantity: 'الكمية', sales: 'المبيعات', cost: 'التكلفة', profit: 'صافي الربح', margin: 'الهامش' }
+const isList = computed(() => route.path === '/item-profits/reports')
+const isNew = computed(() => route.path.endsWith('/new'))
+const editable = computed(() => report.value?.status === 'draft' && can('review'))
+const canPhoto = computed(() => report.value?.status === 'draft' && (can('upload') || can('review')))
+const payload = computed(() => ({
+  sales_from: form.sales_from, sales_to: form.sales_to,
+  lines: lines.value.map(({ position, item_uuid, quantity, excluded, extracted_name }) => ({
+    position, item_uuid: item_uuid || null, quantity: quantity || null, excluded: !!excluded, extracted_name: extracted_name || null,
+  })),
+}))
+const baseline = ref('')
+const dirty = computed(() => editable.value && baseline.value !== JSON.stringify(payload.value))
+const totals = computed(() => priced.value?.totals ?? report.value?.totals)
+const lineValues = computed(() => new Map((priced.value?.lines ?? report.value?.lines ?? []).map(line => [line.position, line])))
+const display = (value, field) => value == null ? '—' : field === 'margin' ? `${value}%` : value
+let timer, request, searchTimer, searchSequence = 0, disposed = false
+
+function failure(e) {
+  error.value = errorMessage(e)
+  errors.value = e.response?.data?.errors || {}
+}
+
+async function list(page = 1) {
+  loading.value = true
+  error.value = ''
+  try { const result = await api.list({ ...filters, page }); rows.value = result.data; meta.value = result }
+  catch (e) { failure(e) }
+  finally { loading.value = false }
+}
+
+function loadState(data) {
+  report.value = data
+  form.sales_from = data.sales_from
+  form.sales_to = data.sales_to
+  lines.value = (data.lines ?? []).map(line => ({ ...line, quantity: line.quantity ?? '' }))
+  baseline.value = JSON.stringify(payload.value)
+  priced.value = null
+}
+
+async function loadImages(data) {
+  images.value.forEach(photo => URL.revokeObjectURL(photo.url))
+  images.value = []
+  for (const image of data.images) {
+    const blob = await api.image(data.uuid, image.uuid)
+    if (disposed) return
+    images.value.push({ ...image, url: URL.createObjectURL(blob) })
+  }
+}
+
+async function searchCatalog() {
+  const id = ++searchSequence
+  const result = await itemProfitsApi.list({ branch_uuid: report.value.branch_uuid, q: search.value, status: 'active' })
+  if (id === searchSequence) items.value = result.data
+}
+
+async function loadDetail() {
+  loading.value = true
+  try {
+    const data = await api.show(route.params.uuid)
+    loadState(data)
+    await Promise.all([loadImages(data), ...(editable.value ? [searchCatalog()] : [])])
+  } catch (e) { failure(e) }
+  finally { loading.value = false }
+}
+
+function queueFiles(event) {
+  for (const file of event.target.files) files.value.push({ file, url: URL.createObjectURL(file) })
+  event.target.value = ''
+}
+
+function removePreview(index) {
+  URL.revokeObjectURL(files.value[index].url)
+  files.value.splice(index, 1)
+}
+
+async function sendFiles(uuid) {
+  while (files.value.length) {
+    await api.upload(uuid, files.value[0].file)
+    removePreview(0)
+  }
+}
+
+async function create() {
+  if (busy.value) return
+  await save(async () => {
+    const data = report.value ?? await api.create({ ...form, creation_key: creationKey })
+    report.value = data
+    await sendFiles(data.uuid)
+    await router.replace(`/item-profits/reports/${data.uuid}`)
+  })
+}
+
+async function save(callback) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''; errors.value = {}; notice.value = ''
+  try { await callback() }
+  catch (e) { failure(e) }
+  finally { busy.value = false }
+}
+
+function addLine() {
+  const position = Math.max(0, ...lines.value.map(line => line.position)) + 1
+  const row = { position, item_uuid: '', quantity: '', excluded: false, extracted_name: '' }
+  lines.value.push(row)
+  return lines.value[lines.value.length - 1]
+}
+
+function openItem(row) {
+  newItem.value = { row, name: row?.extracted_name || search.value, category: '', sale_price: '', production_cost: '' }
+}
+
+async function saveItem() {
+  await save(async () => {
+    const { row, ...data } = newItem.value
+    const item = await itemProfitsApi.save({ ...data, branch_uuid: report.value.branch_uuid, aliases: [], is_active: true })
+    items.value.unshift(item)
+    const line = row ?? addLine()
+    line.item_uuid = item.uuid
+    line.name = item.name
+    newItem.value = null
+  })
+}
+
+watch(search, () => {
+  clearTimeout(searchTimer)
+  if (editable.value) searchTimer = setTimeout(() => searchCatalog().catch(failure), 250)
+})
+watch(payload, () => {
+  clearTimeout(timer)
+  request?.abort()
+  priced.value = null
+  if (!dirty.value) return
+  timer = setTimeout(async () => {
+    const controller = new AbortController()
+    request = controller
+    try {
+      const result = await api.preview(report.value.uuid, payload.value.lines, controller.signal)
+      if (!controller.signal.aborted) priced.value = result
+    } catch (e) { if (!controller.signal.aborted) failure(e) }
+  }, 600)
+})
+
+async function saveReview() {
+  await save(async () => {
+    loadState(await api.review(report.value.uuid, { ...payload.value, version: report.value.version }))
+    notice.value = 'حُفظت المراجعة.'
+  })
+}
+
+function openAction(kind) {
+  error.value = ''; errors.value = {}
+  action.value = { kind, reason: '', creation_key: crypto.randomUUID() }
+}
+
+async function applyAction() {
+  await save(async () => {
+    const { kind, reason, creation_key } = action.value
+    const body = kind === 'approve' ? { overlap_reason: reason || null } : { reason, ...(kind === 'correct' ? { creation_key } : {}) }
+    const data = await api.action(report.value.uuid, kind, { ...body, version: report.value.version })
+    action.value = null
+    if (kind === 'correct') await router.push(`/item-profits/reports/${data.uuid}`)
+    else loadState(data)
+  })
+}
+
+onMounted(() => { if (isList.value) list(); else if (!isNew.value) loadDetail() })
+onUnmounted(() => {
+  disposed = true
+  clearTimeout(timer); clearTimeout(searchTimer); request?.abort()
+  for (const item of [...files.value, ...images.value]) URL.revokeObjectURL(item.url)
+})
+</script>
+
+<template>
+  <div class="page-intro">
+    <div><h2>{{ isList ? 'التقارير المحفوظة' : isNew ? 'إضافة تقرير الكاشير' : report ? statusNames[report.status] : 'تقرير المبيعات' }}</h2>
+    <p class="muted">أرباح تقديرية وفق الأسعار والتكاليف المحفوظة.</p></div>
+    <RouterLink v-if="isList && can('upload')" to="/item-profits/reports/new">إضافة تقرير</RouterLink>
+    <RouterLink v-if="!isList" to="/item-profits/reports">التقارير المحفوظة</RouterLink>
+  </div>
+  <p v-if="error && !action && !newItem" class="notice danger" role="alert">{{ error }}</p>
+  <FieldErrors v-if="!action && !newItem" :errors="errors" />
+  <p v-if="notice" class="notice success" role="status">{{ notice }}</p>
+  <p v-if="loading" role="status">جارٍ التحميل…</p>
+  <template v-if="isList">
+    <form class="filters card" @submit.prevent="list()">
+      <label>الفرع<select v-model="filters.branch_uuid"><option value="">كل الفروع المتاحة</option><option v-for="branch in session.branches" :key="branch.uuid" :value="branch.uuid">{{ branch.name }}</option></select></label>
+      <label>من<input v-model="filters.from" type="date"></label><label>إلى<input v-model="filters.to" type="date"></label>
+      <label>الحالة<select v-model="filters.status"><option value="">الكل</option><option v-for="(label, status) in statusNames" :key="status" :value="status">{{ label }}</option></select></label>
+      <label>رقم التقرير أو المصدر<input v-model.trim="filters.q" maxlength="160"></label><button class="primary" :disabled="loading">بحث</button>
+    </form>
+    <p v-if="!loading && !rows.length" class="empty">لا توجد تقارير مطابقة.</p>
+    <div v-else class="table-wrap"><table aria-label="تقارير الأصناف">
+      <thead><tr><th>التاريخ والفرع</th><th>الحالة</th><th>الأصناف</th><th v-for="(label, key) in fields" :key="key">{{ label }}</th><th>المعتمِد</th></tr></thead>
+      <tbody><tr v-for="row in rows" :key="row.uuid">
+        <td><RouterLink :to="`/item-profits/reports/${row.uuid}`">{{ row.sales_from }}<template v-if="row.sales_to !== row.sales_from"> – {{ row.sales_to }}</template></RouterLink><small>{{ row.branch }} · {{ row.external_reference || row.source }}</small></td>
+        <td>{{ statusNames[row.status] }}</td><td>{{ row.totals?.items ?? '—' }}</td>
+        <td v-for="(_, key) in fields" :key="key">{{ display(row.totals?.[key], key) }}</td><td>{{ row.approved_by || '—' }}</td>
+      </tr></tbody>
+    </table></div>
+    <Pagination :meta="meta" :busy="loading" @page="list" />
+  </template>
+  <form v-else-if="isNew" class="card report-panel" @submit.prevent="create">
+    <div class="form-grid">
+      <label>الفرع<select v-model="form.branch_uuid" :disabled="!!report" required><option v-for="branch in session.branches" :key="branch.uuid" :value="branch.uuid">{{ branch.name }}</option></select></label>
+      <label>المصدر<input v-model.trim="form.source" maxlength="80" :disabled="!!report" required></label>
+      <label>رقم تقرير الكاشير، اختياري<input v-model.trim="form.external_reference" maxlength="160" :disabled="!!report"></label>
+      <label>بداية المبيعات<input v-model="form.sales_from" type="date" :max="today()" :disabled="!!report" required></label>
+      <label>نهاية المبيعات<input v-model="form.sales_to" type="date" :min="form.sales_from" :max="today()" :disabled="!!report" required></label>
+    </div>
+    <div class="form-grid">
+      <label>تصوير صفحة<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" :disabled="busy" @change="queueFiles"></label>
+      <label>اختيار صور من المعرض<input type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="busy" @change="queueFiles"></label>
+    </div>
+    <div class="report-previews"><figure v-for="(file, index) in files" :key="file.url"><img :src="file.url" alt="معاينة صفحة التقرير"><button type="button" :disabled="busy" @click="removePreview(index)">استبعاد لإعادة التصوير</button></figure></div>
+    <button class="primary" :disabled="busy || !form.branch_uuid">حفظ المسودة</button>
+    <RouterLink v-if="report" :to="`/item-profits/reports/${report.uuid}`">فتح المسودة المحفوظة</RouterLink>
+  </form>
+  <template v-else-if="report">
+    <div class="report-layout">
+      <section class="card report-panel">
+        <h3>صور التقرير الأصلية</h3>
+        <p v-if="!images.length">لا توجد صور مرفقة.</p>
+        <figure v-for="photo in images" :key="photo.uuid"><a :href="photo.url" target="_blank" rel="noopener"><img :src="photo.url" alt="صفحة من تقرير الكاشير"></a>
+          <button v-if="canPhoto && photo.can_exclude" :disabled="busy" @click="save(async () => { await api.excludeImage(report.uuid, photo.uuid); await loadImages(await api.show(report.uuid)) })">استبعاد الصفحة</button>
+        </figure>
+        <template v-if="canPhoto">
+          <label>تصوير صفحة<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" :disabled="busy" @change="queueFiles"></label>
+          <label>اختيار صور<input type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="busy" @change="queueFiles"></label>
+          <div class="report-previews"><figure v-for="(file, index) in files" :key="file.url"><img :src="file.url" alt="معاينة صفحة"><button :disabled="busy" @click="removePreview(index)">استبعاد</button></figure></div>
+          <button v-if="files.length" class="primary" :disabled="busy" @click="save(async () => { await sendFiles(report.uuid); await loadImages(await api.show(report.uuid)) })">رفع الصور</button>
+        </template>
+      </section>
+      <section class="card report-panel">
+        <h3>{{ report.branch }} · {{ report.external_reference || report.source }}</h3>
+        <div class="form-grid"><label>بداية المبيعات<input v-model="form.sales_from" type="date" :disabled="!editable" required></label><label>نهاية المبيعات<input v-model="form.sales_to" type="date" :disabled="!editable" :min="form.sales_from" :max="today()" required></label></div>
+        <div v-if="report.warnings?.length" class="notice" role="status">
+          توجد تقارير معتمدة متداخلة أو مشابهة. يتطلب الاعتماد سببًا موثقًا.
+          <ul><li v-for="warning in report.warnings" :key="warning.uuid"><RouterLink :to="`/item-profits/reports/${warning.uuid}`">{{ warning.sales_from }} – {{ warning.sales_to }}</RouterLink></li></ul>
+        </div>
+        <div v-if="editable" class="actions">
+          <label>بحث سريع عن الأصناف<input v-model.trim="search" maxlength="160" placeholder="اسم الصنف أو اسم الكاشير"></label>
+          <button type="button" @click="addLine()">إضافة سطر</button>
+          <button v-if="session.can('item_profits.catalog.manage')" type="button" @click="openItem(null)">إضافة صنف جديد</button>
+        </div>
+        <div v-if="report.lines" class="table-wrap"><table aria-label="أسطر مراجعة التقرير">
+          <thead><tr><th>اسم الصنف</th><th>الكمية</th><th>السعر</th><th>تكلفة الإنتاج</th><th>المبيعات</th><th>التكلفة</th><th>الربح</th><th>الحالة</th></tr></thead>
+          <tbody><tr v-for="line in lines" :key="line.position">
+            <td>
+              <template v-if="editable">
+                <input v-model.trim="line.extracted_name" maxlength="240" aria-label="اسم الكاشير" placeholder="اسم الكاشير">
+                <small v-if="line.extracted_quantity != null">الكمية المستخرجة: {{ line.extracted_quantity }}</small>
+                <select v-model="line.item_uuid" aria-label="الصنف المطابق" @change="line.name = items.find(item => item.uuid === line.item_uuid)?.name">
+                  <option value="">اختر الصنف</option>
+                  <option v-if="line.item_uuid && !items.some(item => item.uuid === line.item_uuid)" :value="line.item_uuid">{{ line.name }}</option>
+                  <option v-for="item in items" :key="item.uuid" :value="item.uuid">{{ item.name }}</option>
+                </select>
+                <button v-if="!line.item_uuid && session.can('item_profits.catalog.manage')" type="button" @click="openItem(line)">تعريف الصنف</button>
+              </template>
+              <template v-else>{{ line.name || line.extracted_name || '—' }}</template>
+            </td>
+            <td><input v-if="editable" :value="line.quantity" inputmode="decimal" aria-label="الكمية المباعة" @input="line.quantity = normalizeAmountInput($event)"><template v-else>{{ line.quantity }}</template></td>
+            <td v-for="key in ['sale_price','production_cost','sales','cost','profit']" :key="key">{{ display(lineValues.get(line.position)?.[key], key) }}</td>
+            <td><label v-if="editable"><input v-model="line.excluded" type="checkbox"> مستبعد</label><template v-else>{{ line.excluded ? 'مستبعد' : 'مشمول' }}</template></td>
+          </tr></tbody>
+        </table></div>
+        <dl v-if="totals" class="report-totals"><div v-for="(label, key) in fields" :key="key"><dt>{{ label }}</dt><dd>{{ display(totals[key], key) }}</dd></div></dl>
+        <p v-if="editable && totals && !totals.complete" class="muted">الإجماليات جزئية حتى اكتمال مطابقة الأسطر والكميات.</p>
+        <div class="actions">
+          <button v-if="editable" class="primary" type="button" :disabled="busy || !dirty" @click="saveReview">حفظ المراجعة</button>
+          <button v-if="report.status === 'draft' && can('approve')" type="button" :disabled="busy || dirty || !report.totals?.complete" @click="openAction('approve')">اعتماد التقرير</button>
+          <button v-if="report.status === 'approved' && can('correct')" type="button" :disabled="busy" @click="openAction('correct')">إنشاء نسخة تصحيح</button>
+          <button v-if="['draft', 'approved'].includes(report.status) && can('correct')" type="button" :disabled="busy" @click="openAction('cancel')">إلغاء التقرير</button>
+        </div>
+        <p v-if="report.replaces"><RouterLink :to="`/item-profits/reports/${report.replaces}`">النسخة السابقة</RouterLink></p>
+        <p v-for="revision in report.revisions" :key="revision.uuid"><RouterLink :to="`/item-profits/reports/${revision.uuid}`">نسخة تصحيح · {{ statusNames[revision.status] }}</RouterLink></p>
+        <details v-if="report.events?.length"><summary>سجل الاعتماد والتغييرات</summary>
+          <ul><li v-for="event in report.events" :key="event.id">{{ eventNames[event.action] }} · {{ event.actor }} · {{ event.created_at }} <strong v-if="event.reason">· {{ event.reason }}</strong> <button type="button" @click="history = event">القيم الموثقة</button></li></ul>
+        </details>
+      </section>
+    </div>
+  </template>
+  <FinanceModal v-if="newItem" title="تعريف صنف جديد" :busy="busy" @close="newItem = null">
+    <form @submit.prevent="saveItem"><div class="modal-body">
+      <p v-if="error" role="alert">{{ error }}</p><FieldErrors :errors="errors" />
+      <label>الاسم<input v-model.trim="newItem.name" required maxlength="160"></label><label>التصنيف<input v-model.trim="newItem.category" required maxlength="120"></label>
+      <label>السعر<input :value="newItem.sale_price" inputmode="decimal" required @input="newItem.sale_price = normalizeAmountInput($event)"></label>
+      <label>التكلفة<input :value="newItem.production_cost" inputmode="decimal" required @input="newItem.production_cost = normalizeAmountInput($event)"></label>
+    </div><div class="modal-actions"><button class="primary" :disabled="busy">حفظ وربط الصنف</button></div></form>
+  </FinanceModal>
+  <FinanceModal v-if="action" :title="eventNames[action.kind]" :busy="busy" @close="action = null">
+    <form @submit.prevent="applyAction"><div class="modal-body">
+      <p v-if="error" role="alert">{{ error }}</p><FieldErrors :errors="errors" />
+      <p v-if="action.kind === 'correct'">تبقى النسخة الحالية محتسبة حتى اعتماد التصحيح.</p>
+      <p v-if="action.kind === 'cancel'">يبقى التقرير محفوظًا ويُستبعد من الأرباح.</p>
+      <label v-if="action.kind !== 'approve' || report.warnings?.length || errors.overlap_reason">السبب<textarea v-model.trim="action.reason" minlength="5" maxlength="2000" required /></label>
+    </div><div class="modal-actions"><button class="primary" :disabled="busy">تأكيد</button></div></form>
+  </FinanceModal>
+  <FinanceModal v-if="history" title="القيم الموثقة" @close="history = null">
+    <div class="modal-body"><p>قبل: {{ statusNames[history.before?.status] || history.before?.report || '—' }} · {{ history.before?.totals?.profit ?? '—' }}</p>
+      <p>بعد: {{ statusNames[history.after?.status] || '—' }} · {{ history.after?.totals?.profit ?? '—' }}</p>
+      <section v-for="(snapshot, label) in { 'الأسطر السابقة': history.before, 'الأسطر الجديدة': history.after }" :key="label">
+        <template v-if="snapshot?.lines"><h3>{{ label }}</h3><p>{{ snapshot.sales_from }} – {{ snapshot.sales_to }}</p>
+          <ul><li v-for="line in snapshot.lines" :key="line.position">{{ line.name || line.extracted_name }} · {{ line.quantity }} · {{ line.sale_price }} · {{ line.production_cost }} <small v-if="line.excluded">(مستبعد)</small></li></ul>
+        </template>
+      </section>
+    </div>
+  </FinanceModal>
+</template>
+
+<style scoped>
+.report-layout { display: grid; grid-template-columns: minmax(15rem, 1fr) minmax(0, 2.2fr); gap: 1rem; align-items: start; }
+.report-panel { padding: 1rem; min-width: 0; }
+.report-panel figure { margin: .6rem 0; }
+.report-panel img { display: block; max-width: 100%; max-height: 30rem; object-fit: contain; }
+.report-previews { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .5rem; }
+.report-previews img { max-height: 10rem; }
+.report-totals { display: flex; flex-wrap: wrap; gap: 1rem; }
+.report-totals dd { margin: 0; font-weight: 700; }
+.report-panel table input, .report-panel table select { min-width: 6rem; }
+.report-panel table input[type=checkbox] { min-width: 0; width: auto; }
+@media (max-width: 760px) { .report-layout { grid-template-columns: minmax(0, 1fr); } }
+</style>
