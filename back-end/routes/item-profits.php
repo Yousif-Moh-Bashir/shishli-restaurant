@@ -1,10 +1,17 @@
 <?php
 
 use App\Http\Controllers\Api\V1\Finance\ItemProfitCatalogController;
+use App\Http\Controllers\Api\V1\Finance\ItemProfitAnalyticsController;
 use App\Http\Controllers\Api\V1\Finance\ItemProfitReportController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('item-profits')->name('item-profits.')->group(function (): void {
+    Route::middleware('permission:finance.item_profits.view')->controller(ItemProfitAnalyticsController::class)->group(function (): void {
+        Route::get('dashboard', 'dashboard')->name('dashboard');
+        Route::get('analytics', 'index')->name('analytics.index');
+        Route::get('analytics/{uuid}', 'detail')->whereUuid('uuid')->name('analytics.detail');
+        Route::get('export', 'export')->middleware('permission:finance.item_profits.reports.export')->name('export');
+    });
     Route::get('items', [ItemProfitCatalogController::class, 'index'])->middleware('permission:finance.item_profits.view|finance.item_profits.catalog.manage|finance.item_profits.reports.review')->name('items.index');
     Route::get('items/{uuid}/history', [ItemProfitCatalogController::class, 'history'])->whereUuid('uuid')->middleware('permission:finance.item_profits.view|finance.item_profits.catalog.manage')->name('items.history');
     Route::post('items', [ItemProfitCatalogController::class, 'store'])->middleware('permission:finance.item_profits.catalog.manage')->name('items.store');

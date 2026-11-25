@@ -1,6 +1,13 @@
 import { http, unwrap } from '../api/http'
 
 const base = '/finance/item-profits/items'
+const analytics = '/finance/item-profits'
+export const itemProfitAnalyticsApi = {
+  dashboard: (params, signal) => http.get(analytics + '/dashboard', { params, signal }).then(unwrap),
+  list: (params, signal) => http.get(analytics + '/analytics', { params, signal }).then(unwrap),
+  detail: (uuid, params, signal) => http.get(analytics + '/analytics/' + uuid, { params, signal }).then(unwrap),
+  csv: params => http.get(analytics + '/export', { params, responseType: 'blob' }).then(response => response.data),
+}
 export const itemProfitsApi = {
   list: params => http.get(base, { params }).then(unwrap),
   save: (body, uuid) => (uuid ? http.put(`${base}/${uuid}`, body) : http.post(base, body)).then(unwrap),

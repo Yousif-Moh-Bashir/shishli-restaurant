@@ -10,6 +10,7 @@ import Audit from './views/Audit.vue'
 import AccessDenied from './views/AccessDenied.vue'
 const itemProfits = () => import('./views/ItemProfitItems.vue')
 const itemProfitReports = () => import('./views/ItemProfitReports.vue')
+const itemProfitAnalytics = () => import('./views/ItemProfitAnalytics.vue')
 export const itemProfitReportPermissions = ['view', 'reports.upload', 'reports.review', 'reports.approve', 'reports.correct'].map(p => `item_profits.${p}`)
 
 export const router = createRouter({ history: createWebHistory(), routes: [
@@ -24,7 +25,9 @@ export const router = createRouter({ history: createWebHistory(), routes: [
   { path: '/settings', component: Settings, props: { kind: 'sources' }, meta: { permission: 'settings.manage', title: 'الإعدادات المالية' } },
   { path: '/users', component: Users, meta: { permission: 'users.manage', title: 'المستخدمون والصلاحيات' } },
   { path: '/audit', component: Audit, meta: { permission: 'audit.view', title: 'سجل التدقيق' } },
-  { path: '/item-profits', component: itemProfits, meta: { anyPermissions: ['item_profits.view', 'item_profits.catalog.manage'], title: 'أرباح الأصناف' } },
+  { path: '/item-profits', component: itemProfitAnalytics, props: { mode: 'dashboard' }, meta: { permission: 'item_profits.view', title: 'أرباح الأصناف' } },
+  { path: '/item-profits/analytics', component: itemProfitAnalytics, props: { mode: 'list' }, meta: { permission: 'item_profits.view', title: 'تحليل الأصناف' } },
+  { path: '/item-profits/analytics/:uuid', component: itemProfitAnalytics, props: { mode: 'detail' }, meta: { permission: 'item_profits.view', title: 'أداء الصنف' } },
   { path: '/item-profits/items', component: itemProfits, meta: { anyPermissions: ['item_profits.view', 'item_profits.catalog.manage'], title: 'إدارة أصناف الأرباح' } },
   { path: '/item-profits/reports', component: itemProfitReports, meta: { anyPermissions: itemProfitReportPermissions, title: 'تقارير أرباح الأصناف' } },
   { path: '/item-profits/reports/new', component: itemProfitReports, meta: { permission: 'item_profits.reports.upload', title: 'إضافة تقرير مبيعات' } },

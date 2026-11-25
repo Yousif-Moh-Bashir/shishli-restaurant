@@ -85,8 +85,9 @@ class ItemProfitCatalog
                 abort_if($item && $item->version !== (int) $data['version'], 409, 'تغيّر الصنف. أعد تحميل القائمة.');
                 $branchId = $item->branch_id ?? $this->access->branch($actor, $data['branch_uuid'])->id;
                 $time = now('UTC')->format('Y-m-d H:i:s.u');
+                $category = array_key_exists('category', $data) ? ($data['category'] ?? '') : ($item->category ?? '');
                 $values = [
-                    'name' => $data['name'], 'category' => $data['category'], 'is_active' => $data['is_active'],
+                    'name' => $data['name'], 'category' => $category, 'is_active' => $data['is_active'],
                     'updated_at' => $time, 'version' => ($item->version ?? 0) + 1,
                 ];
                 $uuid ??= (string) Str::uuid();

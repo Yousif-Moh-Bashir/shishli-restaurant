@@ -354,7 +354,7 @@ onUnmounted(() => {
   <FinanceModal v-if="newItem" title="تعريف صنف جديد" :busy="busy" @close="newItem = null">
     <form @submit.prevent="saveItem"><div class="modal-body">
       <p v-if="error" role="alert">{{ error }}</p><FieldErrors :errors="errors" />
-      <label>الاسم<input v-model.trim="newItem.name" required maxlength="160"></label><label>التصنيف<input v-model.trim="newItem.category" required maxlength="120"></label>
+      <label>الاسم<input v-model.trim="newItem.name" required maxlength="160"></label><label>التصنيف<input v-model.trim="newItem.category" maxlength="120"></label>
       <label>السعر<input :value="newItem.sale_price" inputmode="decimal" required @input="newItem.sale_price = normalizeAmountInput($event)"></label>
       <label>التكلفة<input :value="newItem.production_cost" inputmode="decimal" required @input="newItem.production_cost = normalizeAmountInput($event)"></label>
     </div><div class="modal-actions"><button class="primary" :disabled="busy">حفظ وربط الصنف</button></div></form>

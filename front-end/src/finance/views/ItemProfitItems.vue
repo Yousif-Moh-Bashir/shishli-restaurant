@@ -129,7 +129,7 @@ onMounted(load)
         <FieldErrors :errors="errors" />
         <div class="form-grid">
           <label>اسم الصنف<input v-model.trim="form.name" required maxlength="160"></label>
-          <label>التصنيف<input v-model.trim="form.category" required maxlength="120"></label>
+          <label>التصنيف<input v-model.trim="form.category" maxlength="120"></label>
           <label>سعر البيع (ر.س)<input :value="form.sale_price" dir="ltr" inputmode="decimal" required @input="form.sale_price = normalizeAmountInput($event)"></label>
           <label>تكلفة الإنتاج (ر.س)<input :value="form.production_cost" dir="ltr" inputmode="decimal" required @input="form.production_cost = normalizeAmountInput($event)"></label>
           <label>حالة الصنف<select v-model="form.is_active"><option :value="true">نشط</option><option :value="false">غير نشط</option></select></label>
