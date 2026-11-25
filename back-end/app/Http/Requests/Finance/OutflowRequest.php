@@ -37,6 +37,8 @@ class OutflowRequest extends FinanceRequest
             'invoice_number' => [$purchase ? 'nullable' : 'prohibited', 'string', 'max:100'],
             'version' => [$this->route('uuid') ? 'required' : 'sometimes', 'integer', 'min:1'],
             'reason' => [$this->route('uuid') ? 'required' : 'nullable', 'string', 'min:5', 'max:2000'],
+            'creation_key' => [$this->route('uuid') ? 'prohibited' : Rule::requiredIf($this->boolean('confirm_similar')), 'uuid'],
+            'confirm_similar' => [$this->route('uuid') ? 'prohibited' : 'sometimes', 'boolean'],
         ];
     }
 }

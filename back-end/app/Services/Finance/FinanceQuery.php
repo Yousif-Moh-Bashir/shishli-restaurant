@@ -16,7 +16,7 @@ class FinanceQuery
             'to' => ['nullable', 'date_format:Y-m-d', ...($request->filled('from') ? ['after_or_equal:from'] : [])],
             'branch_uuid' => ['nullable', 'uuid'],
             'source_uuid' => ['nullable', 'uuid', 'exists:finance_revenue_sources,uuid'],
-            'status' => ['nullable', 'in:draft,approved'],
+            'status' => ['nullable', 'in:draft,approved,cancelled'],
             'group_by' => ['nullable', 'in:day,month,year'],
             'page' => ['sometimes', 'integer', 'min:1'],
         ], ValidationMessages::messages(), ValidationMessages::attributes());

@@ -10,6 +10,7 @@ export const financeApi = {
     ? http.post(`${base}/revenues/${uuid}/correct`, data).then(unwrap)
     : uuid ? http.put(`${base}/revenues/${uuid}`, data).then(unwrap) : http.post(`${base}/revenues`, data).then(unwrap),
   approve: (uuid, version) => http.post(`${base}/revenues/${uuid}/approve`, { version }).then(unwrap),
+  cancel: (kind, uuid, version, reason) => http.post(`${base}/${kind}/${uuid}/cancel`, { version, reason }).then(unwrap),
   saveOutflow: (kind, data, uuid) => http.post(`${base}/${kind}${uuid ? `/${uuid}` : ''}`, data).then(unwrap),
   settings: kind => http.get(`${base}/settings/${kind}`).then(unwrap),
   saveSetting: (kind, data, uuid) => (uuid ? http.put(`${base}/settings/${kind}/${uuid}`, data) : http.post(`${base}/settings/${kind}`, data)).then(unwrap),

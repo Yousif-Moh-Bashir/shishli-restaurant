@@ -83,7 +83,7 @@ class FinanceOperationalReviewTest extends TestCase
         $this->requestWithToken('POST', '/api/v1/finance/revenues', $token, $data)->assertUnprocessable();
         $this->requestWithToken('POST', "/api/v1/finance/revenues/$uuid/approve", $token, ['version' => 1])->assertOk();
         $this->requestWithToken('POST', "/api/v1/finance/revenues/$uuid/approve", $token, ['version' => 2])->assertConflict();
-        $this->requestWithToken('PUT', "/api/v1/finance/revenues/$uuid", $token, [...$data, 'version' => 2])->assertConflict();
+        $this->requestWithToken('PUT', "/api/v1/finance/revenues/$uuid", $token, [...$data, 'version' => 2, 'reason' => 'محاولة تعديل إقفال معتمد'])->assertConflict();
         $data['lines'][0]['amount'] = '100.10';
         $this->requestWithToken('POST', "/api/v1/finance/revenues/$uuid/correct", $token, [...$data, 'version' => 2, 'reason' => 'تصحيح موثق في المراجعة التشغيلية'])->assertOk()->assertJsonPath('data.total', '100.30');
         $this->assertDatabaseHas('finance_audit_logs', ['action' => 'revenues.correct', 'subject_uuid' => $uuid, 'reason' => 'تصحيح موثق في المراجعة التشغيلية']);

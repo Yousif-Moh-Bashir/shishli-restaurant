@@ -11,17 +11,22 @@ use Illuminate\Validation\ValidationException;
 
 class RevenueService
 {
-    public function __construct(private FinanceAccess $access, private FinanceAudit $audit) {}
+    public function __construct(private FinanceAccess $access, private FinanceAudit $audit, private FinanceOperation $operations) {}
 
     public function save(User $actor, array $data, ?string $uuid = null, bool $correction = false): RevenueDay
     {
         return DB::transaction(function () use ($actor, $data, $uuid, $correction): RevenueDay {
             $branch = $this->access->branch($actor, $data['branch_uuid']);
+            $day = $uuid ? null : new RevenueDay;
+            if ($day && ($existing = $this->operations->replay($day, $actor, $data))) {
+                return $existing;
+            }
             // Serialize creation for a branch; the unique index is an additional database guarantee.
             Branch::whereKey($branch->id)->lockForUpdate()->firstOrFail();
-            $day = $uuid ? $this->access->scope(RevenueDay::query(), $actor)->where('uuid', $uuid)->lockForUpdate()->firstOrFail() : new RevenueDay;
+            $day ??= $this->access->scope(RevenueDay::query(), $actor)->where('uuid', $uuid)->lockForUpdate()->firstOrFail();
             $old = $day->exists ? $this->audit->snapshot($day) : [];
             if ($day->exists) {
+                abort_unless($day->cancelled_at === null, 409);
                 abort_unless($day->version === (int) $data['version'], 409, 'تم تعديل السجل. أعد تحميله.');
                 abort_unless($correction ? $day->status === 'approved' : $day->status === 'draft', 409);
                 abort_unless($day->branch_id === $branch->id && $day->date->toDateString() === $data['date'], 422, 'لا يمكن تغيير تاريخ أو فرع السجل.');
@@ -72,7 +77,7 @@ class RevenueService
     {
         return DB::transaction(function () use ($actor, $uuid, $version): RevenueDay {
             $day = $this->access->scope(RevenueDay::query(), $actor)->where('uuid', $uuid)->lockForUpdate()->firstOrFail();
-            abort_unless($day->status === 'draft' && $day->version === $version, 409);
+            abort_unless($day->cancelled_at === null && $day->status === 'draft' && $day->version === $version, 409);
             $old = $this->audit->snapshot($day);
             $day->forceFill(['status' => 'approved', 'approved_by' => $actor->id, 'approved_at' => now(), 'version' => $day->version + 1])->save();
             $this->audit->record($actor, 'revenues.approve', $day, $old);

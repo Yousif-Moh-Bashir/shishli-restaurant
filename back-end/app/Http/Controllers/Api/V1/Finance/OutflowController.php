@@ -8,8 +8,10 @@ use App\Http\Resources\Finance\RecordResource;
 use App\Http\Responses\ApiResponse;
 use App\Models\Finance\Outflow;
 use App\Services\Finance\FinanceAccess;
+use App\Services\Finance\FinanceOperation;
 use App\Services\Finance\FinanceQuery;
 use App\Services\Finance\OutflowService;
+use App\Services\Finance\ValidationMessages;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -67,5 +69,15 @@ class OutflowController extends Controller
         abort_unless($record->attachment_path && Storage::disk('local')->exists($record->attachment_path), 404);
 
         return response()->download(Storage::disk('local')->path($record->attachment_path), 'attachment.'.pathinfo($record->attachment_path, PATHINFO_EXTENSION), ['X-Content-Type-Options' => 'nosniff', 'Cache-Control' => 'private, no-store']);
+    }
+
+    public function cancel(Request $request, string $uuid, FinanceOperation $operations): JsonResponse
+    {
+        $kind = $request->route('kind');
+        abort_unless($request->user()->can('finance.'.$kind.'.edit'), 403);
+        $data = $request->validate(['version' => ['required', 'integer', 'min:1'], 'reason' => ['required', 'string', 'min:5', 'max:2000']], ValidationMessages::messages(), ValidationMessages::attributes());
+        $record = $operations->cancel($request->user(), $this->service->model($kind), $kind, $uuid, (int) $data['version'], $data['reason']);
+
+        return ApiResponse::success(new RecordResource($record->load($this->relations($kind))));
     }
 }

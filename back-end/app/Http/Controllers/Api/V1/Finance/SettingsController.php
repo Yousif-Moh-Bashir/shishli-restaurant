@@ -82,13 +82,16 @@ class SettingsController extends Controller
 
     public function audit(Request $request): JsonResponse
     {
-        $request->validate(['page' => ['sometimes', 'integer', 'min:1'], 'branch_uuid' => ['nullable', 'uuid']], ValidationMessages::messages(), ValidationMessages::attributes());
+        $request->validate(['page' => ['sometimes', 'integer', 'min:1'], 'branch_uuid' => ['nullable', 'uuid'], 'subject_uuid' => ['nullable', 'uuid']], ValidationMessages::messages(), ValidationMessages::attributes());
         $query = AuditLog::query();
         if (! $request->user()->can('finance.branches.all')) {
             $this->access->scope($query, $request->user());
         }
         if ($request->filled('branch_uuid')) {
             $query->where('branch_id', $this->access->branch($request->user(), $request->string('branch_uuid')->toString())->id);
+        }
+        if ($request->filled('subject_uuid')) {
+            $query->where('subject_uuid', $request->string('subject_uuid')->toString());
         }
         $result = $query->with('actor:id,uuid,name')->orderByDesc('id')->paginate(25);
 

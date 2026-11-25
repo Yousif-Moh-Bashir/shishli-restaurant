@@ -21,10 +21,12 @@ Route::prefix('v1/finance')->name('finance.')->middleware(['auth:sanctum', 'perm
     Route::put('revenues/{uuid}', [RevenueController::class, 'update'])->whereUuid('uuid')->middleware('permission:finance.revenues.edit')->name('revenues.update');
     Route::post('revenues/{uuid}/approve', [RevenueController::class, 'approve'])->whereUuid('uuid')->middleware('permission:finance.revenues.approve')->name('revenues.approve');
     Route::post('revenues/{uuid}/correct', [RevenueController::class, 'correct'])->whereUuid('uuid')->middleware('permission:finance.revenues.correct')->name('revenues.correct');
+    Route::post('revenues/{uuid}/cancel', [RevenueController::class, 'cancel'])->whereUuid('uuid')->middleware('permission:finance.revenues.correct')->name('revenues.cancel');
     foreach (['expenses', 'purchases'] as $kind) {
         Route::get($kind, [OutflowController::class, 'index'])->defaults('kind', $kind)->name($kind.'.index');
         Route::post($kind, [OutflowController::class, 'store'])->defaults('kind', $kind)->name($kind.'.store');
         Route::post($kind.'/{uuid}', [OutflowController::class, 'update'])->defaults('kind', $kind)->whereUuid('uuid')->name($kind.'.update');
+        Route::post($kind.'/{uuid}/cancel', [OutflowController::class, 'cancel'])->defaults('kind', $kind)->whereUuid('uuid')->name($kind.'.cancel');
         Route::get($kind.'/{uuid}/attachment', [OutflowController::class, 'attachment'])->defaults('kind', $kind)->whereUuid('uuid')->name($kind.'.attachment');
     }
     foreach (['sources', 'categories', 'suppliers'] as $kind) {
