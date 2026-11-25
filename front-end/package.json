@@ -18,9 +18,12 @@
     "test:delivery-location:browser": "node --experimental-websocket tests/delivery-location-ux.browser.mjs"
   },
   "dependencies": {
+    "@tesseract.js-data/ara": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
     "axios": "^1.20.0",
     "leaflet": "^1.9.4",
     "pinia": "^4.0.3",
+    "tesseract.js": "6.0.1",
     "vue": "^3.5.42",
     "vue-router": "^5.3.1"
   },

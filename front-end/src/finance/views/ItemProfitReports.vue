@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { itemProfitReportsApi as api, itemProfitsApi } from '../itemProfitsApi'
 import { useFinanceSession } from '../session'
@@ -16,6 +16,8 @@ const filters = reactive({ branch_uuid: '', status: '', from: '', to: '', q: '' 
 const form = reactive({ branch_uuid: session.branches[0]?.uuid || '', source: 'الكاشير', external_reference: '', sales_from: today(), sales_to: today() })
 const lines = ref([]), images = ref([]), files = ref([]), priced = ref(null), search = ref(''), items = ref([])
 const newItem = ref(null), action = ref(null)
+const showOcr = ref(false)
+const ItemProfitOcr = defineAsyncComponent(() => import('../components/ItemProfitOcr.vue'))
 const history = ref(null)
 const creationKey = crypto.randomUUID()
 const statusNames = { draft: 'مسودة', approved: 'معتمد', replaced: 'مستبدل', cancelled: 'ملغى' }
@@ -127,6 +129,34 @@ function addLine() {
   const row = { position, item_uuid: '', quantity: '', excluded: false, extracted_name: '' }
   lines.value.push(row)
   return lines.value[lines.value.length - 1]
+}
+
+function applyOcr(rows) {
+  if (!editable.value) return
+  if (lines.value.length + rows.length > 250) {
+    error.value = 'الحد الأقصى للتقرير 250 سطرًا. قلّل عدد الأسطر المحددة.'
+    return false
+  }
+  for (const row of rows) {
+    const line = addLine()
+    line.extracted_name = row.name.slice(0, 240)
+    line.quantity = row.quantity ?? ''
+    line.item_uuid = row.item?.uuid ?? ''
+    line.name = row.item?.name
+  }
+}
+
+async function saveAlias(line) {
+  const item = items.value.find(item => item.uuid === line.item_uuid)
+  if (!item || !editable.value || !session.can('item_profits.catalog.manage')) return
+  const alias = window.prompt('أكد الاسم البديل كما يظهر في الكاشير', line.extracted_name)?.trim()
+  if (!alias || alias === item.name || item.aliases.includes(alias)) return
+  await save(async () => {
+    const { name, category, aliases, sale_price, production_cost, is_active, version } = item
+    const updated = await itemProfitsApi.save({ name, category, aliases: [...aliases, alias], sale_price, production_cost, is_active, version }, item.uuid)
+    items.value = items.value.map(item => item.uuid === updated.uuid ? updated : item)
+    notice.value = 'حُفظ الاسم البديل.'
+  })
 }
 
 function openItem(row) {
@@ -267,6 +297,8 @@ onUnmounted(() => {
           <button type="button" @click="addLine()">إضافة سطر</button>
           <button v-if="session.can('item_profits.catalog.manage')" type="button" @click="openItem(null)">إضافة صنف جديد</button>
         </div>
+        <button v-if="editable && images.length && !showOcr" type="button" @click="showOcr = true">قراءة صور الكاشير تلقائيًا</button>
+        <ItemProfitOcr v-if="editable && showOcr" :key="report.uuid" :photos="images" :branch="report.branch_uuid" :apply="applyOcr" />
         <div v-if="report.lines" class="table-wrap"><table aria-label="أسطر مراجعة التقرير">
           <thead><tr><th>اسم الصنف</th><th>الكمية</th><th>السعر</th><th>تكلفة الإنتاج</th><th>المبيعات</th><th>التكلفة</th><th>الربح</th><th>الحالة</th></tr></thead>
           <tbody><tr v-for="line in lines" :key="line.position">
@@ -280,6 +312,8 @@ onUnmounted(() => {
                   <option v-for="item in items" :key="item.uuid" :value="item.uuid">{{ item.name }}</option>
                 </select>
                 <button v-if="!line.item_uuid && session.can('item_profits.catalog.manage')" type="button" @click="openItem(line)">تعريف الصنف</button>
+                <button v-if="line.extracted_name && items.some(item => item.uuid === line.item_uuid) && session.can('item_profits.catalog.manage')"
+                  type="button" :disabled="busy" @click="saveAlias(line)">حفظ اسم بديل</button>
               </template>
               <template v-else>{{ line.name || line.extracted_name || '—' }}</template>
             </td>
