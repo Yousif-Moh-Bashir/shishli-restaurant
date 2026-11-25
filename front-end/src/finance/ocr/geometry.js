@@ -34,6 +34,11 @@ export function cropColumn(bitmap, corners, width, height, enhanced, makeCanvas 
       const gray = pixels[index] * 0.299 + pixels[index + 1] * 0.587 + pixels[index + 2] * 0.114
       const value = enhanced === true ? (gray - 65) * 2.8 : gray
       output.data[dest] = output.data[dest + 1] = output.data[dest + 2] = value
+      if (enhanced === 'original') {
+        output.data[dest] = pixels[index]
+        output.data[dest + 1] = pixels[index + 1]
+        output.data[dest + 2] = pixels[index + 2]
+      }
       output.data[dest + 3] = 255
       if (sums) {
         const index = (y + 1) * stride + x + 1
@@ -56,5 +61,19 @@ export function cropColumn(bitmap, corners, width, height, enhanced, makeCanvas 
     }
   }
   target.putImageData(output, 0, 0)
+  return canvas
+}
+
+export function cropCell(column, y, radius, scale = 1) {
+  const top = Math.max(0, Math.floor(y - radius))
+  const height = Math.min(column.height - top, Math.ceil(radius * 2))
+  const canvas = document.createElement('canvas')
+  const margin = 8
+  canvas.width = column.width * scale + 2 * margin
+  canvas.height = height * scale + 2 * margin
+  const context = canvas.getContext('2d')
+  context.fillStyle = '#fff'
+  context.fillRect(0, 0, canvas.width, canvas.height)
+  context.drawImage(column, 0, top, column.width, height, margin, margin, column.width * scale, height * scale)
   return canvas
 }

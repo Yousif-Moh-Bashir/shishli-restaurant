@@ -39,8 +39,8 @@ class ItemProfitReports
 
     private function lockBranch(int $branch): void
     {
-        $this->db()->table('item_profit_report_locks')->insertOrIgnore(['branch_id' => $branch]);
-        $this->db()->table('item_profit_report_locks')->where('branch_id', $branch)->lockForUpdate()->firstOrFail();
+        // The duplicate-key update takes the exclusive lock in one statement.
+        $this->db()->table('item_profit_report_locks')->upsert([['branch_id' => $branch]], ['branch_id'], ['branch_id']);
     }
 
     public function index(User $actor, array $filters): mixed
@@ -377,9 +377,10 @@ class ItemProfitReports
         abort_unless($extension && $size[0] * $size[1] <= 16_000_000 && @imagecreatefromstring(file_get_contents($path)), 422, 'الصورة غير صالحة أو أبعادها كبيرة.');
         $hash = hash_file('sha256', $path);
         $branch = $this->report($actor, $uuid)->branch_id;
+        $id = (string) Str::uuid();
         $stored = null;
         try {
-            return $this->db()->transaction(function () use ($actor, $uuid, $file, $size, $extension, $hash, $branch, &$stored): string {
+            $result = $this->db()->transaction(function () use ($actor, $uuid, $file, $size, $extension, $hash, $branch, $id, &$stored): string {
                 $this->lockBranch($branch);
                 $report = $this->report($actor, $uuid, true);
                 $existing = $this->db()->table('item_profit_report_images')->where('branch_id', $branch)->where('sha256', $hash)->first();
@@ -389,8 +390,7 @@ class ItemProfitReports
                 abort_unless($report->status === 'draft', 409);
                 abort_if($existing, 409, 'هذه الصورة مسجلة سابقًا في الفرع.');
                 abort_if($this->images($report)->count() >= 20, 422, 'الحد الأقصى 20 صورة.');
-                $id = (string) Str::uuid();
-                $stored = $file->storeAs('item-profit-reports', "$id.$extension", 'local');
+                $stored ??= $file->storeAs('item-profit-reports', "$id.$extension", 'local');
                 abort_unless($stored, 500);
                 $this->db()->table('item_profit_report_images')->insert([
                     'uuid' => $id, 'report_id' => $report->id, 'branch_id' => $branch, 'storage_path' => $stored, 'sha256' => $hash,
@@ -399,13 +399,19 @@ class ItemProfitReports
                 ]);
 
                 return $id;
-            });
+            }, 3);
         } catch (\Throwable $error) {
             if ($stored) {
                 Storage::disk('local')->delete($stored);
             }
             throw $error;
         }
+
+        if ($stored && $result !== $id) {
+            Storage::disk('local')->delete($stored);
+        }
+
+        return $result;
     }
 
     public function excludeImage(User $actor, string $uuid, string $image): void

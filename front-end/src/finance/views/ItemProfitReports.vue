@@ -7,6 +7,7 @@ import { errorMessage, normalizeAmountInput, today } from '../utils'
 import FinanceModal from '../components/FinanceModal.vue'
 import FieldErrors from '../components/FieldErrors.vue'
 import Pagination from '../components/Pagination.vue'
+import { normalizeArabic } from '../ocr/matching'
 
 const route = useRoute(), router = useRouter(), session = useFinanceSession()
 const can = permission => session.can(`item_profits.reports.${permission}`)
@@ -143,15 +144,27 @@ function applyOcr(rows) {
     line.quantity = row.quantity ?? ''
     line.item_uuid = row.item?.uuid ?? ''
     line.name = row.item?.name
+    if (row.item && !items.value.some(item => item.uuid === row.item.uuid)) items.value.push(row.item)
   }
 }
 
 async function saveAlias(line) {
   const item = items.value.find(item => item.uuid === line.item_uuid)
   if (!item || !editable.value || !session.can('item_profits.catalog.manage')) return
-  const alias = window.prompt('أكد الاسم البديل كما يظهر في الكاشير', line.extracted_name)?.trim()
-  if (!alias || alias === item.name || item.aliases.includes(alias)) return
+  const alias = window.prompt(`أكد الاسم البديل للصنف «${item.name}» كما يظهر في الكاشير`, line.extracted_name)?.trim()
+  if (!alias) return
+  const normalized = normalizeArabic(alias)
+  const usesAlias = candidate => [candidate.name, ...candidate.aliases].some(name => normalizeArabic(name) === normalized)
+  if (usesAlias(item)) return
   await save(async () => {
+    let result, page = 1
+    do {
+      result = await itemProfitsApi.list({ branch_uuid: report.value.branch_uuid, page: page++ })
+      if (result.data.some(candidate => candidate.uuid !== item.uuid && usesAlias(candidate))) {
+        error.value = 'الاسم البديل يتعارض مع اسم صنف آخر في هذا الفرع.'
+        return
+      }
+    } while (page <= result.last_page)
     const { name, category, aliases, sale_price, production_cost, is_active, version } = item
     const updated = await itemProfitsApi.save({ name, category, aliases: [...aliases, alias], sale_price, production_cost, is_active, version }, item.uuid)
     items.value = items.value.map(item => item.uuid === updated.uuid ? updated : item)

@@ -67,8 +67,12 @@ test('private cashier report lifecycle, versioning, exact totals and concurrent 
   expect(await run('/reports/' + otherDraft.uuid + '/images', 'POST', attachment(bytes)), 409)
   expect(await run(path + '/images/' + photo.uuid, 'DELETE'), 200)
   expect(await run(path + '/images/' + photo.uuid), 404)
-  const replacement = expect(await run(path + '/images', 'POST', attachment(Buffer.concat([png, Buffer.from(randomUUID())]))), 201)
-  const extra = expect(await run(path + '/images', 'POST', attachment(Buffer.concat([png, Buffer.from(randomUUID())]))), 201)
+  const replacementBytes = Buffer.concat([png, Buffer.from(randomUUID())])
+  const extraBytes = Buffer.concat([png, Buffer.from(randomUUID())])
+  const [replacement, retry, extra] = (await Promise.all(
+    [replacementBytes, replacementBytes, extraBytes].map(image => run(path + '/images', 'POST', attachment(image))),
+  )).map(response => expect(response, 201))
+  assert.equal(replacement.uuid, retry.uuid)
   assert.notEqual(replacement.uuid, extra.uuid)
   assert.equal(expect(await run(path), 200).images.length, 2)
 
