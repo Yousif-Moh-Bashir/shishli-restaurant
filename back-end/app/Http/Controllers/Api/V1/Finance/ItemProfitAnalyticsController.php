@@ -23,7 +23,7 @@ final class ItemProfitAnalyticsController extends Controller
             'from' => ['nullable', 'date_format:Y-m-d'], 'to' => ['nullable', 'date_format:Y-m-d'],
             'compare' => ['nullable', Rule::in(['previous', 'custom'])],
             'compare_from' => ['nullable', 'date_format:Y-m-d'], 'compare_to' => ['nullable', 'date_format:Y-m-d'],
-            'q' => ['nullable', 'string', 'max:160'], 'category' => ['nullable', 'string', 'max:120'],
+            'q' => ['nullable', 'string', 'max:160'], 'category' => ['nullable', 'string', 'max:150'],
             'uncategorized' => ['sometimes', 'boolean'],
             'kind' => ['sometimes', Rule::in(['all', 'sold', 'unsold', 'loss'])],
             'sort' => ['sometimes', Rule::in(['name', 'category', 'quantity', 'sales', 'cost', 'profit', 'margin', 'average_profit', 'contribution'])],

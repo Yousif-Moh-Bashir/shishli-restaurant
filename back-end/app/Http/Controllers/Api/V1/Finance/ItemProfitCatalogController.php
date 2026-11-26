@@ -18,7 +18,8 @@ class ItemProfitCatalogController extends Controller
         $filters = $request->validate([
             'branch_uuid' => ['required', 'uuid'],
             'q' => ['nullable', 'string', 'max:160'],
-            'category' => ['nullable', 'string', 'max:120'],
+            'category' => ['nullable', 'string', 'max:150'],
+            'uncategorized' => ['sometimes', 'boolean'],
             'status' => ['nullable', 'in:active,inactive'],
             'sort' => ['nullable', 'in:name,updated_at,sale_price,production_cost'],
             'direction' => ['nullable', 'in:asc,desc'],
@@ -26,6 +27,13 @@ class ItemProfitCatalogController extends Controller
         ]);
 
         return ApiResponse::success($this->catalog->index($request, $filters));
+    }
+
+    public function categories(Request $request): JsonResponse
+    {
+        $filters = $request->validate(['branch_uuid' => ['required', 'uuid']]);
+
+        return ApiResponse::success($this->catalog->categories($request->user(), $filters['branch_uuid']));
     }
 
     public function store(ItemProfitItemRequest $request): JsonResponse

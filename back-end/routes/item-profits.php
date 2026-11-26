@@ -13,6 +13,7 @@ Route::prefix('item-profits')->name('item-profits.')->group(function (): void {
         Route::get('export', 'export')->middleware('permission:finance.item_profits.reports.export')->name('export');
     });
     Route::get('items', [ItemProfitCatalogController::class, 'index'])->middleware('permission:finance.item_profits.view|finance.item_profits.catalog.manage|finance.item_profits.reports.review')->name('items.index');
+    Route::get('categories', [ItemProfitCatalogController::class, 'categories'])->middleware('permission:finance.item_profits.view|finance.item_profits.catalog.manage')->name('categories.index');
     Route::get('items/{uuid}/history', [ItemProfitCatalogController::class, 'history'])->whereUuid('uuid')->middleware('permission:finance.item_profits.view|finance.item_profits.catalog.manage')->name('items.history');
     Route::post('items', [ItemProfitCatalogController::class, 'store'])->middleware('permission:finance.item_profits.catalog.manage')->name('items.store');
     Route::put('items/{uuid}', [ItemProfitCatalogController::class, 'update'])->whereUuid('uuid')->middleware('permission:finance.item_profits.catalog.manage')->name('items.update');

@@ -33,13 +33,21 @@ test('analytics uses signed, quantity-weighted approved snapshots and enforces C
   const query = (from, to, extra = {}) => '?' + new URLSearchParams({
     branch_uuid: branch, preset: 'custom', from: date(from), to: date(to), ...extra,
   })
-  const itemBody = { aliases: [], is_active: true, category: 'مشويات الاختبار' }
+  const branch_uuid = branch
+  const categories = await run('/categories?' + new URLSearchParams({ branch_uuid }))
+  const itemBody = { aliases: [], is_active: true, category: categories.restaurant[0] ?? null }
   const item = (name, sale_price, production_cost, category = itemBody.category) => run('/items', {
     method: 'POST', status: 201, body: { ...itemBody, category, name, branch_uuid: branch, sale_price, production_cost },
   })
   const profitable = await item('=صنف الاختبار ' + stamp, '12.01', '7.02')
   const negative = await item('طبق خاسر ' + stamp, '0.00', '3.00', null)
   const unsold = await item('صنف بلا مبيعات ' + stamp, '10.00', '2.00')
+  await run('/items', { method: 'POST', status: 422, body: { ...itemBody, branch_uuid, name: 'صنف ' + stamp,
+    category: 'تصنيف غير موجود ' + stamp, sale_price: '10.00', production_cost: '2.00' } })
+  await run('/categories?' + new URLSearchParams({ branch_uuid: forbiddenBranch }), { status: 404 })
+  await run('/categories?' + new URLSearchParams({ branch_uuid }), { token: uploader, status: 403 })
+  const uncategorized = await run('/items?' + new URLSearchParams({ branch_uuid, q: negative.name, uncategorized: 1 }))
+  assert.deepEqual(uncategorized.data.map(row => row.uuid), [negative.uuid])
   const report = async (period, reference, entries, approved = true) => {
     const draft = await run('/reports', { method: 'POST', status: 201,
       body: { ...period, external_reference: reference, branch_uuid: branch, source: 'اختبار التحليل', creation_key: randomUUID() } })
@@ -73,7 +81,7 @@ test('analytics uses signed, quantity-weighted approved snapshots and enforces C
   assert.equal(dashboard.rankings.losses[0].uuid, negative.uuid)
   assert.equal(dashboard.comparison.metrics.sales.percent, null)
   assert.equal(dashboard.comparison.metrics.profit.change, '10.217500')
-  assert.equal(dashboard.categories.find(entry => entry.category === null).profit, '-6.000000')
+  assert.equal(dashboard.categories.find(entry => entry.category === null).profit, itemBody.category ? '-6.000000' : '10.217500')
   assert.equal(dashboard.trend.length, 2)
   assert.equal(dashboard.trend[1].to, date(2))
   const partial = await run('/dashboard' + query(1, 1))

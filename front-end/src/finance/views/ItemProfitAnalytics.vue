@@ -7,6 +7,7 @@ import { errorMessage } from '../utils'
 import Pagination from '../components/Pagination.vue'
 import ItemProfitTrend from '../components/ItemProfitTrend.vue'
 import ItemProfitRanking from '../components/ItemProfitRanking.vue'
+import ItemProfitCategorySelect from '../components/ItemProfitCategorySelect.vue'
 import { formatItemProfit as display } from '../itemProfitFormat'
 
 const props = defineProps({ mode: { type: String, required: true } })
@@ -127,7 +128,7 @@ onUnmounted(() => request?.abort())
     <RouterLink to="/item-profits/items">الكتالوج</RouterLink>
   </nav>
   <form v-if="filters.branch_uuid" class="card filters" @submit.prevent="apply">
-    <label>الفرع <select v-model="filters.branch_uuid" :disabled="viewItem"><option v-for="branch in session.branches" :key="branch.uuid" :value="branch.uuid">{{ branch.name }}</option></select></label>
+    <label>الفرع <select v-model="filters.branch_uuid" :disabled="viewItem" @change="filters.category = ''"><option v-for="branch in session.branches" :key="branch.uuid" :value="branch.uuid">{{ branch.name }}</option></select></label>
     <label>فترة المبيعات <select v-model="filters.preset"><option v-for="(label, key) in presets" :key="key" :value="key">{{ label }}</option></select></label>
     <template v-if="filters.preset === 'custom'">
       <label>من <input v-model="filters.from" type="date" required></label>
@@ -142,7 +143,7 @@ onUnmounted(() => request?.abort())
     </template>
     <template v-if="mode === 'list'">
       <label>بحث عن صنف <input v-model.trim="filters.q" maxlength="160" type="search"></label>
-      <label>التصنيف <select v-model="filters.category"><option value="">جميع التصنيفات</option><option value="unclassified">غير مصنف</option><option v-for="category in data?.categories.filter(Boolean)" :key="category" :value="'c' + category">{{ category }}</option></select></label>
+      <label>التصنيف <ItemProfitCategorySelect v-model="filters.category" :branch="filters.branch_uuid" filter /></label>
       <label>حالة المبيعات <select v-model="filters.kind"><option value="all">كل الأصناف</option><option value="sold">مباعة</option><option value="unsold">بلا مبيعات</option><option value="loss">خاسرة</option></select></label>
     </template>
     <button class="primary" :disabled="busy">تطبيق الفلاتر</button>

@@ -7,6 +7,7 @@ import { errorMessage, normalizeAmountInput } from '../utils'
 import FinanceModal from '../components/FinanceModal.vue'
 import FieldErrors from '../components/FieldErrors.vue'
 import Pagination from '../components/Pagination.vue'
+import ItemProfitCategorySelect from '../components/ItemProfitCategorySelect.vue'
 
 const session = useFinanceSession()
 const canEdit = computed(() => session.can('item_profits.catalog.manage'))
@@ -22,7 +23,9 @@ async function load(page = 1) {
   loading.value = true
   error.value = ''
   try {
-    const result = await itemProfitsApi.list({ ...filters, page })
+    const { category, ...search } = filters
+    const result = await itemProfitsApi.list({ ...search, page, ...(category === 'unclassified'
+      ? { uncategorized: 1 } : category ? { category: category.slice(1) } : {}) })
     if (request === sequence) { rows.value = result.data; meta.value = result }
   } catch (failure) {
     if (request === sequence) { error.value = errorMessage(failure); rows.value = []; meta.value = null }
@@ -91,9 +94,9 @@ onMounted(load)
     <button v-if="canEdit" class="primary" type="button" :disabled="!filters.branch_uuid || loading" @click="open()">إضافة صنف</button>
   </div>
   <form v-if="session.branches.length" class="filters card" aria-label="تصفية الأصناف" @submit.prevent="load()">
-    <label>الفرع<select v-model="filters.branch_uuid" @change="load()"><option v-for="branch in session.branches" :key="branch.uuid" :value="branch.uuid">{{ branch.name }}</option></select></label>
+    <label>الفرع<select v-model="filters.branch_uuid" @change="filters.category = ''; load()"><option v-for="branch in session.branches" :key="branch.uuid" :value="branch.uuid">{{ branch.name }}</option></select></label>
     <label>بحث<input v-model.trim="filters.q" maxlength="160" placeholder="اسم الصنف أو اسم الكاشير"></label>
-    <label>التصنيف<input v-model.trim="filters.category" maxlength="120"></label>
+    <label>التصنيف<ItemProfitCategorySelect v-model="filters.category" :branch="filters.branch_uuid" filter /></label>
     <label>الحالة<select v-model="filters.status"><option value="">الكل</option><option value="active">نشط</option><option value="inactive">غير نشط</option></select></label>
     <label>الترتيب<select v-model="filters.sort"><option value="name">الاسم</option><option value="updated_at">آخر تعديل</option><option value="sale_price">سعر البيع</option><option value="production_cost">تكلفة الإنتاج</option></select></label>
     <label>الاتجاه<select v-model="filters.direction"><option value="asc">تصاعدي</option><option value="desc">تنازلي</option></select></label>
@@ -130,7 +133,7 @@ onMounted(load)
         <FieldErrors :errors="errors" />
         <div class="form-grid">
           <label>اسم الصنف<input v-model.trim="form.name" required maxlength="160"></label>
-          <label>التصنيف<input v-model.trim="form.category" maxlength="120"></label>
+          <label>التصنيف<ItemProfitCategorySelect v-model="form.category" :branch="form.branch_uuid" :original="selected?.category" :disabled="busy" /></label>
           <label>سعر البيع (ر.س)<input :value="form.sale_price" dir="ltr" inputmode="decimal" required @input="form.sale_price = normalizeAmountInput($event)"></label>
           <label>تكلفة الإنتاج (ر.س)<input :value="form.production_cost" dir="ltr" inputmode="decimal" required @input="form.production_cost = normalizeAmountInput($event)"></label>
           <label>حالة الصنف<select v-model="form.is_active"><option :value="true">نشط</option><option :value="false">غير نشط</option></select></label>

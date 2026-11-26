@@ -9,6 +9,7 @@ export const itemProfitAnalyticsApi = {
   csv: params => http.get(analytics + '/export', { params, responseType: 'blob' }).then(response => response.data),
 }
 export const itemProfitsApi = {
+  categories: (branch_uuid, signal) => http.get(analytics + '/categories', { params: { branch_uuid }, signal }).then(unwrap),
   list: params => http.get(base, { params }).then(unwrap),
   save: (body, uuid) => (uuid ? http.put(`${base}/${uuid}`, body) : http.post(base, body)).then(unwrap),
   history: (uuid, params) => http.get(`${base}/${uuid}/history`, { params }).then(unwrap),

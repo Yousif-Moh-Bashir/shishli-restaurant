@@ -76,7 +76,7 @@ test('private cashier report lifecycle, versioning, exact totals and concurrent 
   assert.notEqual(replacement.uuid, extra.uuid)
   assert.equal(expect(await run(path), 200).images.length, 2)
 
-  const catalog = { name: 'كيلو كباب ' + randomUUID().slice(0, 8), category: 'اختبار', aliases: [], sale_price: '12.01', production_cost: '7.02', is_active: true }
+  const catalog = { name: 'كيلو كباب ' + randomUUID().slice(0, 8), category: null, aliases: [], sale_price: '12.01', production_cost: '7.02', is_active: true }
   const item = expect(await run('/items', 'POST', { ...catalog, branch_uuid: branch }), 201)
   const lines = [
     { position: 1, item_uuid: item.uuid, quantity: '1.2345', excluded: false },

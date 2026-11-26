@@ -26,6 +26,24 @@ class ItemProfitCatalog
         return DB::connection('item_profits');
     }
 
+    private function restaurantCategories(): Builder
+    {
+        $schema = DB::connection()->getDatabaseName();
+
+        return $this->db()->table($schema.'.categories')->whereNull('deleted_at');
+    }
+
+    public function categories(User $actor, string $branchUuid): array
+    {
+        $branch = $this->access->branch($actor, $branchUuid);
+        $restaurant = $this->restaurantCategories()->orderBy('sort_order')->orderBy('name')->pluck('name')->uniqueStrict()->values();
+        $legacy = $this->db()->table('item_profit_items')->where('branch_id', $branch->id)
+            ->where('category', '<>', '')->orderBy('category')->pluck('category')->uniqueStrict()
+            ->reject(fn (string $name) => $restaurant->containsStrict($name))->values();
+
+        return ['restaurant' => $restaurant, 'legacy' => $legacy];
+    }
+
     public function index(Request $request, array $filters): mixed
     {
         $db = $this->db();
@@ -44,7 +62,9 @@ class ItemProfitCatalog
                         ->whereColumn('item_id', 'items.id')->where('is_active', true)->where('name', 'like', $term));
             });
         }
-        if (! empty($filters['category'])) {
+        if ($filters['uncategorized'] ?? false) {
+            $query->where('items.category', '');
+        } elseif (isset($filters['category'])) {
             $query->where('items.category', $filters['category']);
         }
         if (! empty($filters['status'])) {
@@ -86,6 +106,10 @@ class ItemProfitCatalog
                 $branchId = $item->branch_id ?? $this->access->branch($actor, $data['branch_uuid'])->id;
                 $time = now('UTC')->format('Y-m-d H:i:s.u');
                 $category = array_key_exists('category', $data) ? ($data['category'] ?? '') : ($item->category ?? '');
+                if ($category !== '' && $category !== ($item->category ?? '')
+                    && ! $this->restaurantCategories()->where('name', $category)->pluck('name')->containsStrict($category)) {
+                    throw ValidationException::withMessages(['category' => 'اختر تصنيفًا موجودًا في المطعم أو الخيار بدون تصنيف.']);
+                }
                 $values = [
                     'name' => $data['name'], 'category' => $category, 'is_active' => $data['is_active'],
                     'updated_at' => $time, 'version' => ($item->version ?? 0) + 1,
