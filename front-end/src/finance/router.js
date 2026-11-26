@@ -13,7 +13,11 @@ const itemProfitReports = () => import('./views/ItemProfitReports.vue')
 const itemProfitAnalytics = () => import('./views/ItemProfitAnalytics.vue')
 export const itemProfitReportPermissions = ['view', 'reports.upload', 'reports.review', 'reports.approve', 'reports.correct'].map(p => `item_profits.${p}`)
 
-export const router = createRouter({ history: createWebHistory(), routes: [
+export const router = createRouter({ history: createWebHistory(), scrollBehavior(to, from, savedPosition) {
+  if (to.path !== from.path && to.path.startsWith('/item-profits')) {
+    return savedPosition ?? { top: 0, left: 0 }
+  }
+}, routes: [
   { path: '/login', component: Login, meta: { public: true } },
   { path: '/forbidden', component: AccessDenied, meta: { title: 'الوصول غير متاح' } },
   { path: '/', component: Dashboard, meta: { permission: 'reports.view', title: 'لوحة التحكم' } },

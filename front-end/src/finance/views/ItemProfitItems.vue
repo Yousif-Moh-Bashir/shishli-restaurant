@@ -8,6 +8,8 @@ import FinanceModal from '../components/FinanceModal.vue'
 import FieldErrors from '../components/FieldErrors.vue'
 import Pagination from '../components/Pagination.vue'
 import ItemProfitCategorySelect from '../components/ItemProfitCategorySelect.vue'
+import FinanceFilters from '../components/FinanceFilters.vue'
+import ItemProfitNavigation from '../components/ItemProfitNavigation.vue'
 
 const session = useFinanceSession()
 const canEdit = computed(() => session.can('item_profits.catalog.manage'))
@@ -91,17 +93,17 @@ onMounted(load)
 <template>
   <div class="page-intro">
     <div><h2>الأصناف والأسعار والتكاليف</h2><p class="muted">يُحسب ربح الصنف من سعر البيع ناقص تكلفة الإنتاج.</p></div>
-    <button v-if="canEdit" class="primary" type="button" :disabled="!filters.branch_uuid || loading" @click="open()">إضافة صنف</button>
+    <button v-if="canEdit" class="primary" type="button" :disabled="!filters.branch_uuid || loading" @click="open()"><FinanceIcon name="plus" />إضافة صنف</button>
   </div>
-  <form v-if="session.branches.length" class="filters card" aria-label="تصفية الأصناف" @submit.prevent="load()">
+  <ItemProfitNavigation />
+  <FinanceFilters v-if="session.branches.length" :model-value="filters" title="تصفية الأصناف" collapsible :busy="loading" @apply="load()">
     <label>الفرع<select v-model="filters.branch_uuid" @change="filters.category = ''; load()"><option v-for="branch in session.branches" :key="branch.uuid" :value="branch.uuid">{{ branch.name }}</option></select></label>
     <label>بحث<input v-model.trim="filters.q" maxlength="160" placeholder="اسم الصنف أو اسم الكاشير"></label>
     <label>التصنيف<ItemProfitCategorySelect v-model="filters.category" :branch="filters.branch_uuid" filter /></label>
     <label>الحالة<select v-model="filters.status"><option value="">الكل</option><option value="active">نشط</option><option value="inactive">غير نشط</option></select></label>
     <label>الترتيب<select v-model="filters.sort"><option value="name">الاسم</option><option value="updated_at">آخر تعديل</option><option value="sale_price">سعر البيع</option><option value="production_cost">تكلفة الإنتاج</option></select></label>
     <label>الاتجاه<select v-model="filters.direction"><option value="asc">تصاعدي</option><option value="desc">تنازلي</option></select></label>
-    <button class="primary">تطبيق</button>
-  </form>
+  </FinanceFilters>
   <p v-if="notice" class="notice success" role="status">{{ notice }}</p>
   <p v-if="error" class="notice danger" role="alert">{{ error }}</p>
   <section class="card" :aria-busy="loading">

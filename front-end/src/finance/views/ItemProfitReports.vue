@@ -8,6 +8,9 @@ import { errorMessage, normalizeAmountInput, today } from '../utils'
 import FinanceModal from '../components/FinanceModal.vue'
 import FieldErrors from '../components/FieldErrors.vue'
 import Pagination from '../components/Pagination.vue'
+import FinanceFilters from '../components/FinanceFilters.vue'
+import FinanceAttachment from '../components/FinanceAttachment.vue'
+import ItemProfitNavigation from '../components/ItemProfitNavigation.vue'
 import ItemProfitCategorySelect from '../components/ItemProfitCategorySelect.vue'
 import { normalizeArabic } from '../ocr/matching'
 
@@ -91,20 +94,10 @@ async function loadDetail() {
   finally { loading.value = false }
 }
 
-function queueFiles(event) {
-  for (const file of event.target.files) files.value.push({ file, url: URL.createObjectURL(file) })
-  event.target.value = ''
-}
-
-function removePreview(index) {
-  URL.revokeObjectURL(files.value[index].url)
-  files.value.splice(index, 1)
-}
-
 async function sendFiles(uuid) {
   while (files.value.length) {
-    await api.upload(uuid, files.value[0].file)
-    removePreview(0)
+    await api.upload(uuid, files.value[0])
+    files.value = files.value.slice(1)
   }
 }
 
@@ -236,7 +229,7 @@ onMounted(() => { if (isList.value) list(); else if (!isNew.value) loadDetail() 
 onUnmounted(() => {
   disposed = true
   clearTimeout(timer); clearTimeout(searchTimer); request?.abort()
-  for (const item of [...files.value, ...images.value]) URL.revokeObjectURL(item.url)
+  for (const item of images.value) URL.revokeObjectURL(item.url)
 })
 </script>
 
@@ -244,20 +237,21 @@ onUnmounted(() => {
   <div class="page-intro">
     <div><h2>{{ isList ? 'التقارير المحفوظة' : isNew ? 'إضافة تقرير الكاشير' : report ? statusNames[report.status] : 'تقرير المبيعات' }}</h2>
     <p class="muted">أرباح تقديرية وفق الأسعار والتكاليف المحفوظة.</p></div>
-    <RouterLink v-if="isList && can('upload')" to="/item-profits/reports/new">إضافة تقرير</RouterLink>
-    <RouterLink v-if="!isList" to="/item-profits/reports">التقارير المحفوظة</RouterLink>
+    <RouterLink v-if="isList && can('upload')" class="primary item-profit-action" to="/item-profits/reports/new"><FinanceIcon name="plus" />إضافة تقرير</RouterLink>
+    <RouterLink v-if="!isList" class="item-profit-action" to="/item-profits/reports"><FinanceIcon name="history" />التقارير المحفوظة</RouterLink>
   </div>
+  <ItemProfitNavigation />
   <p v-if="error && !action && !newItem" class="notice danger" role="alert">{{ error }}</p>
   <FieldErrors v-if="!action && !newItem" :errors="errors" />
   <p v-if="notice" class="notice success" role="status">{{ notice }}</p>
   <p v-if="loading" role="status">جارٍ التحميل…</p>
   <template v-if="isList">
-    <form class="filters card" @submit.prevent="list()">
+    <FinanceFilters :model-value="filters" title="تصفية التقارير" collapsible :busy="loading" @apply="list()">
       <label>الفرع<select v-model="filters.branch_uuid"><option value="">كل الفروع المتاحة</option><option v-for="branch in session.branches" :key="branch.uuid" :value="branch.uuid">{{ branch.name }}</option></select></label>
       <label>من<input v-model="filters.from" type="date"></label><label>إلى<input v-model="filters.to" type="date"></label>
       <label>الحالة<select v-model="filters.status"><option value="">الكل</option><option v-for="(label, status) in statusNames" :key="status" :value="status">{{ label }}</option></select></label>
-      <label>رقم التقرير أو المصدر<input v-model.trim="filters.q" maxlength="160"></label><button class="primary" :disabled="loading">بحث</button>
-    </form>
+      <label>رقم التقرير أو المصدر<input v-model.trim="filters.q" maxlength="160"></label>
+    </FinanceFilters>
     <p v-if="!loading && !rows.length" class="empty">لا توجد تقارير مطابقة.</p>
     <div v-else class="table-wrap finance-responsive-wrap"><table class="finance-responsive-table" aria-label="تقارير الأصناف">
       <thead><tr><th>التاريخ والفرع</th><th>الحالة</th><th>الأصناف</th><th v-for="(label, key) in fields" :key="key">{{ label }}</th><th>المعتمِد</th></tr></thead>
@@ -279,13 +273,9 @@ onUnmounted(() => {
       <label>بداية المبيعات<input v-model="form.sales_from" type="date" :max="today()" :disabled="!!report" required></label>
       <label>نهاية المبيعات<input v-model="form.sales_to" type="date" :min="form.sales_from" :max="today()" :disabled="!!report" required></label>
     </div>
-    <div class="form-grid">
-      <label>تصوير صفحة<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" :disabled="busy" @change="queueFiles"></label>
-      <label>اختيار صور من المعرض<input type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="busy" @change="queueFiles"></label>
-    </div>
-    <div class="report-previews"><figure v-for="(file, index) in files" :key="file.url"><img :src="file.url" alt="معاينة صفحة التقرير"><button type="button" :disabled="busy" @click="removePreview(index)">استبعاد لإعادة التصوير</button></figure></div>
-    <button class="primary" :disabled="busy || !form.branch_uuid">حفظ المسودة</button>
-    <RouterLink v-if="report" :to="`/item-profits/reports/${report.uuid}`">فتح المسودة المحفوظة</RouterLink>
+    <FinanceAttachment v-model="files" report-images :busy="busy" />
+    <div class="actions report-submit"><button class="primary" :disabled="busy || !form.branch_uuid"><FinanceIcon name="badge-check" />حفظ المسودة</button>
+      <RouterLink v-if="report" class="item-profit-action" :to="`/item-profits/reports/${report.uuid}`">فتح المسودة المحفوظة</RouterLink></div>
   </form>
   <template v-else-if="report">
     <div class="report-layout">
@@ -296,10 +286,8 @@ onUnmounted(() => {
           <button v-if="canPhoto && photo.can_exclude" :disabled="busy" @click="save(async () => { await api.excludeImage(report.uuid, photo.uuid); await loadImages(await api.show(report.uuid)) })">استبعاد الصفحة</button>
         </figure>
         <template v-if="canPhoto">
-          <label>تصوير صفحة<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" :disabled="busy" @change="queueFiles"></label>
-          <label>اختيار صور<input type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="busy" @change="queueFiles"></label>
-          <div class="report-previews"><figure v-for="(file, index) in files" :key="file.url"><img :src="file.url" alt="معاينة صفحة"><button :disabled="busy" @click="removePreview(index)">استبعاد</button></figure></div>
-          <button v-if="files.length" class="primary" :disabled="busy" @click="save(async () => { await sendFiles(report.uuid); await loadImages(await api.show(report.uuid)) })">رفع الصور</button>
+          <FinanceAttachment v-model="files" report-images :busy="busy" />
+          <div v-if="files.length" class="actions report-submit"><button type="button" class="primary" :disabled="busy" @click="save(async () => { await sendFiles(report.uuid); await loadImages(await api.show(report.uuid)) })"><FinanceIcon name="upload" />رفع الصور</button></div>
         </template>
       </section>
       <section class="card report-panel">
@@ -311,8 +299,8 @@ onUnmounted(() => {
         </div>
         <div v-if="editable" class="actions">
           <label>بحث سريع عن الأصناف<input v-model.trim="search" maxlength="160" placeholder="اسم الصنف أو اسم الكاشير"></label>
-          <button type="button" @click="addLine()">إضافة سطر</button>
-          <button v-if="session.can('item_profits.catalog.manage')" type="button" @click="openItem(null)">إضافة صنف جديد</button>
+          <button type="button" @click="addLine()"><FinanceIcon name="plus" />إضافة سطر</button>
+          <button v-if="session.can('item_profits.catalog.manage')" type="button" @click="openItem(null)"><FinanceIcon name="plus" />إضافة صنف جديد</button>
         </div>
         <button v-if="editable && images.length && !showOcr" type="button" @click="showOcr = true">قراءة صور الكاشير تلقائيًا</button>
         <ItemProfitOcr v-if="editable && showOcr" :key="report.uuid" :photos="images" :branch="report.branch_uuid" :apply="applyOcr" />
@@ -344,10 +332,10 @@ onUnmounted(() => {
         <dl v-if="totals" class="report-totals"><div v-for="(label, key) in fields" :key="key"><dt>{{ label }}</dt><dd :class="{ negative: Number(totals[key]) < 0 }"><bdi>{{ display(totals[key], key) }}</bdi></dd></div></dl>
         <p v-if="editable && totals && !totals.complete" class="muted">الإجماليات جزئية حتى اكتمال مطابقة الأسطر والكميات.</p>
         <div class="actions">
-          <button v-if="editable" class="primary" type="button" :disabled="busy || !dirty" @click="saveReview">حفظ المراجعة</button>
-          <button v-if="report.status === 'draft' && can('approve')" type="button" :disabled="busy || dirty || !report.totals?.complete" @click="openAction('approve')">اعتماد التقرير</button>
-          <button v-if="report.status === 'approved' && can('correct')" type="button" :disabled="busy" @click="openAction('correct')">إنشاء نسخة تصحيح</button>
-          <button v-if="['draft', 'approved'].includes(report.status) && can('correct')" type="button" :disabled="busy" @click="openAction('cancel')">إلغاء التقرير</button>
+          <button v-if="editable" class="primary" type="button" :disabled="busy || !dirty" @click="saveReview"><FinanceIcon name="badge-check" />حفظ المراجعة</button>
+          <button v-if="report.status === 'draft' && can('approve')" type="button" :disabled="busy || dirty || !report.totals?.complete" @click="openAction('approve')"><FinanceIcon name="badge-check" />اعتماد التقرير</button>
+          <button v-if="report.status === 'approved' && can('correct')" type="button" :disabled="busy" @click="openAction('correct')"><FinanceIcon name="pencil" />إنشاء نسخة تصحيح</button>
+          <button v-if="['draft', 'approved'].includes(report.status) && can('correct')" type="button" :disabled="busy" @click="openAction('cancel')"><FinanceIcon name="x" />إلغاء التقرير</button>
         </div>
         <p v-if="report.replaces"><RouterLink :to="`/item-profits/reports/${report.replaces}`">النسخة السابقة</RouterLink></p>
         <p v-for="revision in report.revisions" :key="revision.uuid"><RouterLink :to="`/item-profits/reports/${revision.uuid}`">نسخة تصحيح · {{ statusNames[revision.status] }}</RouterLink></p>
@@ -391,8 +379,7 @@ onUnmounted(() => {
 .report-panel { padding: 1rem; min-width: 0; }
 .report-panel figure { margin: .6rem 0; }
 .report-panel img { display: block; max-width: 100%; max-height: 30rem; object-fit: contain; }
-.report-previews { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .5rem; }
-.report-previews img { max-height: 10rem; }
+.report-submit { margin-block-start: .75rem; }
 .report-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: .5rem; }
 .report-totals > div { background: #f8f0e8; border-radius: 8px; padding: .65rem; min-width: 0; }
 .report-totals dd { margin: 0; font-weight: 700; }

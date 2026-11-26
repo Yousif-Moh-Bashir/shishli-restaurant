@@ -8,6 +8,8 @@ import Pagination from '../components/Pagination.vue'
 import ItemProfitTrend from '../components/ItemProfitTrend.vue'
 import ItemProfitRanking from '../components/ItemProfitRanking.vue'
 import ItemProfitCategorySelect from '../components/ItemProfitCategorySelect.vue'
+import FinanceFilters from '../components/FinanceFilters.vue'
+import ItemProfitNavigation from '../components/ItemProfitNavigation.vue'
 import { formatItemProfit as display } from '../itemProfitFormat'
 
 const props = defineProps({ mode: { type: String, required: true } })
@@ -121,13 +123,8 @@ onUnmounted(() => request?.abort())
       <p>صافي ربح الأصناف هو المبيعات المقدّرة مطروحًا منها تكلفة الإنتاج. صافي الربح المحاسبي للمطعم يُحسب في التقارير المالية.</p>
     </div>
   </header>
-  <nav class="analytics-nav" aria-label="أرباح الأصناف">
-    <RouterLink :to="{ path: '/item-profits', query: currentScope }">لوحة الأرباح</RouterLink>
-    <RouterLink :to="{ path: '/item-profits/analytics', query: currentScope }">تحليل الأصناف</RouterLink>
-    <RouterLink to="/item-profits/reports">تقارير الكاشير</RouterLink>
-    <RouterLink to="/item-profits/items">الكتالوج</RouterLink>
-  </nav>
-  <form v-if="filters.branch_uuid" class="card filters" @submit.prevent="apply">
+  <ItemProfitNavigation :period="currentScope" />
+  <FinanceFilters v-if="filters.branch_uuid" :model-value="filters" collapsible :busy="busy" @apply="apply">
     <label>الفرع <select v-model="filters.branch_uuid" :disabled="viewItem" @change="filters.category = ''"><option v-for="branch in session.branches" :key="branch.uuid" :value="branch.uuid">{{ branch.name }}</option></select></label>
     <label>فترة المبيعات <select v-model="filters.preset"><option v-for="(label, key) in presets" :key="key" :value="key">{{ label }}</option></select></label>
     <template v-if="filters.preset === 'custom'">
@@ -146,8 +143,7 @@ onUnmounted(() => request?.abort())
       <label>التصنيف <ItemProfitCategorySelect v-model="filters.category" :branch="filters.branch_uuid" filter /></label>
       <label>حالة المبيعات <select v-model="filters.kind"><option value="all">كل الأصناف</option><option value="sold">مباعة</option><option value="unsold">بلا مبيعات</option><option value="loss">خاسرة</option></select></label>
     </template>
-    <button class="primary" :disabled="busy">تطبيق الفلاتر</button>
-  </form>
+  </FinanceFilters>
   <p v-else class="notice">لا يوجد فرع متاح لهذا الحساب.</p>
   <p v-if="error" class="notice danger" role="alert">{{ error }}</p>
   <p v-if="busy" role="status" class="loading card">جارٍ تحميل التحليل…</p>
@@ -237,8 +233,7 @@ onUnmounted(() => request?.abort())
 </template>
 
 <style scoped>
-.analytics-nav, .analytics-context { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; margin-block: 1rem; }
-.analytics-nav a { color: var(--primary); background: #f4eae4; }
+.analytics-context { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; margin-block: 1rem; }
 .analytics-context { justify-content: space-between; }
 .analytics-section { margin-block: .75rem; padding: 1rem; min-width: 0; }
 .analytics-section a { color: var(--primary); text-decoration: underline; }
