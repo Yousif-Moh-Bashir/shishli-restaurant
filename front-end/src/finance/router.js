@@ -33,6 +33,8 @@ export const router = createRouter({ history: createWebHistory(), scrollBehavior
   { path: '/item-profits/analytics', component: itemProfitAnalytics, props: { mode: 'list' }, meta: { permission: 'item_profits.view', title: 'تحليل الأصناف' } },
   { path: '/item-profits/analytics/:uuid', component: itemProfitAnalytics, props: { mode: 'detail' }, meta: { permission: 'item_profits.view', title: 'أداء الصنف' } },
   { path: '/item-profits/items', component: itemProfits, meta: { anyPermissions: ['item_profits.view', 'item_profits.catalog.manage'], title: 'إدارة أصناف الأرباح' } },
+  { path: '/item-profits/upload', component: () => import('./views/ItemProfitUpload.vue'), meta: { public: true, cashierUpload: true, title: 'رفع تقرير الكاشير' } },
+  { path: '/item-profits/upload-link', component: () => import('./views/CashierUploadLink.vue'), meta: { permission: 'users.manage', title: 'رابط رفع الكاشير' } },
   { path: '/item-profits/reports', component: itemProfitReports, meta: { anyPermissions: itemProfitReportPermissions, title: 'تقارير أرباح الأصناف' } },
   { path: '/item-profits/reports/new', component: itemProfitReports, meta: { permission: 'item_profits.reports.upload', title: 'إضافة تقرير مبيعات' } },
   { path: '/item-profits/reports/:uuid', component: itemProfitReports, meta: { anyPermissions: itemProfitReportPermissions, title: 'مراجعة تقرير المبيعات' } },
@@ -40,8 +42,8 @@ export const router = createRouter({ history: createWebHistory(), scrollBehavior
 ] })
 router.beforeEach(async to => {
   const session = useFinanceSession()
-  if (to.path === '/forbidden') return true
-  if (to.meta.public) return session.ready ? '/revenues' : true
+  if (to.path === '/forbidden' || to.meta.cashierUpload) return true
+  if (to.meta.public) return session.ready ? (session.can('item_profits.reports.import') && !session.can('revenues.view') ? '/item-profits/upload' : '/revenues') : true
   if (!session.token) return to.path.startsWith('/item-profits') ? { path: '/login', query: { next: to.path } } : '/login'
   if (!session.ready) {
     try { await session.load() } catch (error) { if ([401, 403].includes(error.response?.status)) session.clear(); return '/login' }

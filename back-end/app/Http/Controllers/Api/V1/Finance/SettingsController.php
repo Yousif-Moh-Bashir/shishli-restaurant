@@ -24,15 +24,18 @@ class SettingsController extends Controller
     public function bootstrap(Request $request): JsonResponse
     {
         $user = $request->user();
+        $permissions = $user->getAllPermissions()->pluck('name')->filter(fn (string $name): bool => str_starts_with($name, 'finance.'))->values();
+        $importOnly = $permissions->contains('finance.item_profits.reports.import')
+            && $permissions->diff(['finance.access', 'finance.item_profits.reports.import'])->isEmpty();
 
         return ApiResponse::success([
             'timezone' => config('finance.timezone'),
             'currency' => config('finance.currency'),
             'user' => ['uuid' => $user->uuid, 'name' => $user->name, 'email' => $user->email],
-            'permissions' => $user->getAllPermissions()->pluck('name')->filter(fn (string $name): bool => str_starts_with($name, 'finance.'))->values(),
+            'permissions' => $permissions,
             'branches' => $this->access->branches($user)->orderBy('name')->get(['uuid', 'name']),
-            'sources' => RevenueSource::orderBy('id')->get(),
-            'categories' => ExpenseCategory::orderBy('id')->get(),
+            'sources' => $importOnly ? [] : RevenueSource::orderBy('id')->get(),
+            'categories' => $importOnly ? [] : ExpenseCategory::orderBy('id')->get(),
         ]);
     }
 

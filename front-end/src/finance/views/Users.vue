@@ -6,8 +6,9 @@ import { errorMessage } from '../utils'
 import FinanceModal from '../components/FinanceModal.vue'
 import FieldErrors from '../components/FieldErrors.vue'
 const session = useFinanceSession(), rows = ref([]), loading = ref(false), busy = ref(false), modal = ref(false), selected = ref(null), error = ref(''), errors = ref({}), notice = ref(''), form = reactive({})
-const roles = { finance_manager: 'مدير مالي', finance_accountant: 'محاسب', finance_entry: 'موظف إدخال' }
+const roles = { finance_manager: 'مدير مالي', finance_accountant: 'محاسب', finance_entry: 'موظف إدخال', finance_cashier_import: 'رفع تقارير الكاشير فقط' }
 const descriptions = { finance_manager: 'جميع صلاحيات المالية، بما فيها الاعتماد والتصحيح وإدارة المستخدمين وجميع الفروع.', finance_accountant: 'الإيرادات والمصروفات والمشتريات والموردون والتقارير والتصدير، ضمن الفروع المحددة.', finance_entry: 'إدخال الإيرادات والمصروفات والمشتريات وعرض الموردين، ضمن الفروع المحددة.' }
+descriptions.finance_cashier_import = 'رفع ملفات XLSX للفروع المحددة فقط. التقارير والأسعار والتكاليف والحسابات المالية محجوبة عن هذا الدور.'
 async function load() { loading.value = true; error.value = ''; try { rows.value = (await financeApi.users()).users } catch (e) { error.value = errorMessage(e) } finally { loading.value = false } }
 function open(row = null) { selected.value = row; error.value = ''; errors.value = {}; Object.assign(form, { name: row?.name || '', email: row?.email || '', password: '', role: row?.role || 'finance_entry', is_active: row?.is_active ?? true, branch_uuids: [...(row?.branch_uuids || [])] }); modal.value = true }
 async function save() {

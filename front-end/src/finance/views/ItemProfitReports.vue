@@ -237,7 +237,7 @@ onUnmounted(() => {
   <div class="page-intro">
     <div><h2>{{ isList ? 'التقارير المحفوظة' : isNew ? 'إضافة تقرير الكاشير' : report ? statusNames[report.status] : 'تقرير المبيعات' }}</h2>
     <p class="muted">أرباح تقديرية وفق الأسعار والتكاليف المحفوظة.</p></div>
-    <RouterLink v-if="isList && can('upload')" class="primary item-profit-action" to="/item-profits/reports/new"><FinanceIcon name="plus" />إضافة تقرير</RouterLink>
+    <RouterLink v-if="isList && can('upload')" class="item-profit-action" to="/item-profits/reports/new"><FinanceIcon name="plus" />إضافة تقرير بالصور</RouterLink>
     <RouterLink v-if="!isList" class="item-profit-action" to="/item-profits/reports"><FinanceIcon name="history" />التقارير المحفوظة</RouterLink>
   </div>
   <ItemProfitNavigation />
@@ -256,7 +256,7 @@ onUnmounted(() => {
     <div v-else class="table-wrap finance-responsive-wrap"><table class="finance-responsive-table" aria-label="تقارير الأصناف">
       <thead><tr><th>التاريخ والفرع</th><th>الحالة</th><th>الأصناف</th><th v-for="(label, key) in fields" :key="key">{{ label }}</th><th>المعتمِد</th></tr></thead>
       <tbody><tr v-for="row in rows" :key="row.uuid">
-        <td><span class="finance-cell-label">التاريخ والفرع</span><div class="finance-cell-value"><RouterLink :to="`/item-profits/reports/${row.uuid}`"><bdi>{{ row.sales_from }}<template v-if="row.sales_to !== row.sales_from"> – {{ row.sales_to }}</template></bdi></RouterLink><small>{{ row.branch }} · {{ row.external_reference || row.source }}</small></div></td>
+        <td><span class="finance-cell-label">التاريخ والفرع</span><div class="finance-cell-value"><RouterLink :to="`/item-profits/reports/${row.uuid}`"><bdi>{{ row.sales_from }}<template v-if="row.sales_to !== row.sales_from"> – {{ row.sales_to }}</template></bdi></RouterLink><small>{{ row.branch }} · {{ row.external_reference || (row.source === 'cashier-xlsx' ? 'ملف الكاشير XLSX' : row.source) }}</small></div></td>
         <td><span class="finance-cell-label">الحالة</span><span class="finance-cell-value"><span class="badge" :class="row.status === 'approved' ? 'approved' : 'draft'">{{ statusNames[row.status] }}</span></span></td>
         <td><span class="finance-cell-label">الأصناف</span><bdi class="finance-cell-value">{{ display(row.totals?.items, 'count') }}</bdi></td>
         <td v-for="(label, key) in fields" :key="key"><span class="finance-cell-label">{{ label }}</span><bdi class="finance-cell-value" :class="{ negative: Number(row.totals?.[key]) < 0 }">{{ display(row.totals?.[key], key) }}</bdi></td>
@@ -278,8 +278,8 @@ onUnmounted(() => {
       <RouterLink v-if="report" class="item-profit-action" :to="`/item-profits/reports/${report.uuid}`">فتح المسودة المحفوظة</RouterLink></div>
   </form>
   <template v-else-if="report">
-    <div class="report-layout">
-      <section class="card report-panel">
+    <div class="report-layout" :class="{ 'workbook-report': report.source === 'cashier-xlsx' && !images.length }">
+      <section v-if="report.source !== 'cashier-xlsx' || images.length" class="card report-panel">
         <h3>صور التقرير الأصلية</h3>
         <p v-if="!images.length">لا توجد صور مرفقة.</p>
         <figure v-for="photo in images" :key="photo.uuid"><a :href="photo.url" target="_blank" rel="noopener"><img :src="photo.url" alt="صفحة من تقرير الكاشير"></a>
@@ -291,7 +291,8 @@ onUnmounted(() => {
         </template>
       </section>
       <section class="card report-panel">
-        <h3>{{ report.branch }} · {{ report.external_reference || report.source }}</h3>
+        <h3>{{ report.branch }} · {{ report.external_reference || (report.source === 'cashier-xlsx' ? 'ملف الكاشير XLSX' : report.source) }}</h3>
+        <p v-if="report.cashier_printed_at" class="muted">وقت طباعة تقرير الكاشير <bdi>{{ report.cashier_printed_at }}</bdi></p>
         <div class="form-grid"><label>بداية المبيعات<input v-model="form.sales_from" type="date" :disabled="!editable" required></label><label>نهاية المبيعات<input v-model="form.sales_to" type="date" :disabled="!editable" :min="form.sales_from" :max="today()" required></label></div>
         <div v-if="report.warnings?.length" class="notice" role="status">
           توجد تقارير معتمدة متداخلة أو مشابهة. يتطلب الاعتماد سببًا موثقًا.
@@ -304,13 +305,15 @@ onUnmounted(() => {
         </div>
         <button v-if="editable && images.length && !showOcr" type="button" @click="showOcr = true">قراءة صور الكاشير تلقائيًا</button>
         <ItemProfitOcr v-if="editable && showOcr" :key="report.uuid" :photos="images" :branch="report.branch_uuid" :apply="applyOcr" />
-        <div v-if="report.lines" class="table-wrap finance-responsive-wrap"><table class="finance-responsive-table" aria-label="أسطر مراجعة التقرير">
+        <div v-if="report.lines" class="table-wrap cashier-line-table" tabindex="0" role="region" aria-label="مراجعة أسطر التقرير">
+          <table aria-label="أسطر مراجعة التقرير">
           <thead><tr><th>اسم الصنف</th><th>الكمية</th><th>السعر</th><th>تكلفة الإنتاج</th><th>المبيعات</th><th>التكلفة</th><th>الربح</th><th>الحالة</th></tr></thead>
           <tbody><tr v-for="line in lines" :key="line.position">
             <td>
               <span class="finance-cell-label">الصنف</span><div class="finance-cell-value line-controls">
               <template v-if="editable">
-                <input v-model.trim="line.extracted_name" maxlength="240" aria-label="اسم الكاشير" placeholder="اسم الكاشير">
+                <input v-if="line.extracted_unit == null" v-model.trim="line.extracted_name" maxlength="240" aria-label="اسم الكاشير" placeholder="اسم الكاشير">
+                <span v-else>{{ line.extracted_name }}</span>
                 <small v-if="line.extracted_quantity != null">الكمية المستخرجة <bdi>{{ display(line.extracted_quantity, 'quantity', true) }}</bdi></small>
                 <select v-model="line.item_uuid" aria-label="الصنف المطابق" @change="line.name = items.find(item => item.uuid === line.item_uuid)?.name">
                   <option value="">اختر الصنف</option>
@@ -324,7 +327,9 @@ onUnmounted(() => {
               <template v-else>{{ line.name || line.extracted_name || '—' }}</template>
               </div>
             </td>
-            <td><span class="finance-cell-label">الكمية</span><div class="finance-cell-value"><input v-if="editable" :value="line.quantity" dir="ltr" inputmode="decimal" aria-label="الكمية المباعة" @input="line.quantity = normalizeAmountInput($event)"><bdi v-else>{{ display(line.quantity, 'quantity', true) }}</bdi></div></td>
+            <td><div class="finance-cell-value"><input v-if="editable" :value="line.quantity" dir="ltr" inputmode="decimal" aria-label="الكمية المباعة" @input="line.quantity = normalizeAmountInput($event)"><bdi v-else>{{ display(line.quantity, 'quantity', true) }}</bdi>
+              <small v-if="line.extracted_unit">الوحدة <bdi>{{ line.extracted_unit }}</bdi></small>
+            </div></td>
             <td v-for="(label, key) in priceFields" :key="key" :class="{ negative: Number(lineValues.get(line.position)?.[key]) < 0 }"><span class="finance-cell-label">{{ label }}</span><bdi class="finance-cell-value">{{ display(lineValues.get(line.position)?.[key], key) }}</bdi></td>
             <td><span class="finance-cell-label">الحالة</span><div class="finance-cell-value"><label v-if="editable" class="check"><input v-model="line.excluded" type="checkbox"> مستبعد</label><template v-else>{{ line.excluded ? 'مستبعد' : 'مشمول' }}</template></div></td>
           </tr></tbody>
@@ -373,6 +378,15 @@ onUnmounted(() => {
     </div>
   </FinanceModal>
 </template>
+
+<style scoped>
+.cashier-line-table { overflow-x: auto; }
+.report-layout.workbook-report { grid-template-columns: minmax(0, 1fr); }
+.cashier-line-table td, .cashier-line-table th { padding: .45rem .55rem; }
+.cashier-line-table td:nth-child(2) input { width: 6rem; }
+.cashier-line-table .line-controls { min-width: 10rem; gap: .25rem; }
+.cashier-line-table .finance-cell-label { display: none; }
+</style>
 
 <style scoped>
 .report-layout { display: grid; grid-template-columns: minmax(15rem, 1fr) minmax(0, 2.2fr); gap: 1rem; align-items: start; }

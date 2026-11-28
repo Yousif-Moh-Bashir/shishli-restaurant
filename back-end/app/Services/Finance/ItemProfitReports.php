@@ -131,7 +131,59 @@ class ItemProfitReports
 
     private function metadata(object $report): array
     {
-        return (array) collect((array) $report)->only(['uuid', 'source', 'external_reference', 'sales_from', 'sales_to', 'status', 'version', 'approved_at'])->all();
+        return collect((array) $report)->only(['uuid', 'source', 'external_reference', 'sales_from', 'sales_to', 'status', 'version', 'approved_at', 'cashier_printed_at'])->all();
+    }
+
+    public function importWorkbook(User $actor, array $data, UploadedFile $file, CashierWorkbook $reader): void
+    {
+        $branch = $this->access->branch($actor, $data['branch_uuid']);
+        $path = $file->getRealPath();
+        $workbook = $reader->read($path);
+        $fileHash = hash_file('sha256', $path);
+        $rows = array_map(fn ($line) => json_encode(array_values($line), JSON_THROW_ON_ERROR), $workbook['lines']);
+        sort($rows);
+        $payloadHash = hash('sha256', json_encode([$data['sales_from'], $data['sales_to'], $rows], JSON_THROW_ON_ERROR));
+        $this->db()->transaction(function () use ($actor, $data, $branch, $workbook, $fileHash, $payloadHash): void {
+            $this->lockBranch($branch->id);
+            $reports = $this->db()->table('item_profit_reports');
+            $duplicate = (clone $reports)->where('branch_id', $branch->id)
+                ->where(fn (Builder $query) => $query->where('import_file_hash', $fileHash)->orWhere('import_payload_hash', $payloadHash))->first();
+            if ($duplicate) {
+                abort_unless($duplicate->import_file_hash === $fileHash
+                    && (int) $duplicate->created_by === (int) $actor->id
+                    && $duplicate->creation_key === $data['creation_key']
+                    && $duplicate->sales_from === $data['sales_from'] && $duplicate->sales_to === $data['sales_to'], 409, 'سبق استيراد تقرير مطابق لهذا الفرع.');
+                return;
+            }
+            $uuid = $this->create($actor, [...$data, 'source' => 'cashier-xlsx', 'file_hash' => $fileHash]);
+            $report = (clone $reports)->where('uuid', $uuid);
+            $report->update(['import_file_hash' => $fileHash, 'import_payload_hash' => $payloadHash, 'cashier_printed_at' => $workbook['printed_at']]);
+            $id = $report->value('id');
+            $items = $this->db()->table('item_profit_items')->where('branch_id', $branch->id)->where('is_active', true)->pluck('name', 'id');
+            $aliases = $this->db()->table('item_profit_item_aliases')->where('branch_id', $branch->id)->where('is_active', true)
+                ->whereIn('item_id', $items->keys())->get(['item_id', 'name']);
+            $primary = $alternate = $normalized = [];
+            $normalize = static function (string $name): string {
+                $name = \Normalizer::normalize($name, \Normalizer::FORM_KC) ?: $name;
+                $name = preg_replace('/[\x{064B}-\x{065F}\x{0670}\x{0640}]/u', '', $name);
+                return mb_strtolower(trim(preg_replace('/\s+/u', ' ', strtr($name, ['أ' => 'ا', 'إ' => 'ا', 'آ' => 'ا', 'ٱ' => 'ا', 'ى' => 'ي']))));
+            };
+            foreach ($items as $item => $name) {
+                $primary[$name][$item] = $normalized[$normalize($name)][$item] = true;
+            }
+            foreach ($aliases as $alias) {
+                $alternate[$alias->name][$alias->item_id] = $normalized[$normalize($alias->name)][$alias->item_id] = true;
+            }
+            $lines = [];
+            foreach ($workbook['lines'] as $index => $line) {
+                $name = trim($line['name']);
+                $matches = $primary[$name] ?? $alternate[$name] ?? $normalized[$normalize($name)] ?? [];
+                $lines[] = ['report_id' => $id, 'position' => $index + 1, 'item_id' => count($matches) === 1 ? array_key_first($matches) : null,
+                    'extracted_name' => $line['name'], 'extracted_quantity' => $line['quantity'], 'quantity' => $line['quantity'],
+                    'extracted_unit' => $line['unit'], 'created_at' => now(), 'updated_at' => now()];
+            }
+            $this->db()->table('item_profit_report_lines')->insert($lines);
+        }, 3);
     }
 
     private function lines(object $report, ?array $preview = null): array
@@ -163,10 +215,11 @@ class ItemProfitReports
             $calculated = $price !== null && $cost !== null && $quantity !== null && bccomp($quantity, '0', 4) > 0 && $item
                 ? ItemProfitTotals::line($quantity, $price, $cost) : ['sales' => null, 'cost' => null, 'profit' => null];
 
-            return [...$line, 'item_uuid' => $item?->uuid, 'name' => ($retained ? $prior->item_name_snapshot : null) ?? $item?->name,
+            return [...$line, 'extracted_name' => $prior?->extracted_unit !== null ? $prior->extracted_name : ($line['extracted_name'] ?? null),
+                'item_uuid' => $item?->uuid, 'name' => ($retained ? $prior->item_name_snapshot : null) ?? $item?->name,
                 'category' => ($retained ? $prior->category_snapshot : null) ?? $item?->category,
                 'sale_price' => $price, 'production_cost' => $cost, 'extracted_quantity' => $prior?->extracted_quantity,
-                'confidence' => $prior?->confidence, ...$calculated];
+                'extracted_unit' => $prior?->extracted_unit ?? null, 'confidence' => $prior?->confidence, ...$calculated];
         }, $input);
     }
 
@@ -186,7 +239,8 @@ class ItemProfitReports
                 $prior = $old[$line['position']] ?? null;
                 $itemId = $items[$line['item_uuid'] ?? ''] ?? null;
                 $values = ['item_id' => $itemId, 'quantity' => $line['quantity'] ?? null, 'excluded' => $line['excluded'],
-                    'extracted_name' => $line['extracted_name'] ?? $prior?->extracted_name, 'updated_at' => now()];
+                    'extracted_name' => $report->source === 'cashier-xlsx' && $prior?->extracted_quantity !== null
+                        ? $prior->extracted_name : ($line['extracted_name'] ?? $prior?->extracted_name), 'updated_at' => now()];
                 if ($prior && $prior->item_id !== $itemId) {
                     $values += ['item_name_snapshot' => null, 'category_snapshot' => null, 'sale_price_snapshot' => null, 'production_cost_snapshot' => null];
                 }
@@ -255,6 +309,7 @@ class ItemProfitReports
             $this->db()->table('item_profit_reports')->upsert([[
                 'uuid' => $child, 'branch_id' => $branchId, 'source' => $parent->source, 'external_reference' => $parent->external_reference,
                 'sales_from' => $parent->sales_from, 'sales_to' => $parent->sales_to, 'replaces_id' => $parent->id,
+                'cashier_printed_at' => $parent->cashier_printed_at ?? null,
                 'created_by' => $actor->id, 'creation_key' => $data['creation_key'], 'creation_hash' => $hash, 'created_at' => now(), 'updated_at' => now(),
             ]], ['created_by', 'creation_key'], ['creation_key']);
             $saved = $this->db()->table('item_profit_reports')->where('created_by', $actor->id)->where('creation_key', $data['creation_key'])->firstOrFail();

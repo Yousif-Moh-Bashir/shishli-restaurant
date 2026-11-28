@@ -15,9 +15,10 @@ async function submit() {
     const next = route.query.next
     const itemAccess = session.can('item_profits.view') || session.can('item_profits.catalog.manage')
     const reportAccess = ['view', 'reports.upload', 'reports.review', 'reports.approve', 'reports.correct'].some(p => session.can(`item_profits.${p}`))
-    const itemLink = typeof next === 'string' && /^\/item-profits(?:\/items|\/analytics(?:\/[a-f0-9-]{36})?|\/reports(?:\/(?:new|[a-f0-9-]{36}))?)?$/.test(next)
+    const itemLink = typeof next === 'string' && /^\/item-profits(?:\/upload-link|\/items|\/analytics(?:\/[a-f0-9-]{36})?|\/reports(?:\/(?:new|[a-f0-9-]{36}))?)?$/.test(next)
     await router.replace(itemLink ? next : session.can('reports.view') ? '/' : session.can('revenues.view') ? '/revenues'
-      : itemAccess ? (session.can('item_profits.view') ? '/item-profits' : '/item-profits/items') : reportAccess ? '/item-profits/reports' : '/forbidden')
+      : itemAccess ? (session.can('item_profits.view') ? '/item-profits' : '/item-profits/items') : reportAccess ? '/item-profits/reports'
+      : session.can('item_profits.reports.import') ? '/item-profits/upload' : '/forbidden')
   }
   catch (e) { error.value = e.response?.status === 403 ? 'هذا الحساب لا يملك صلاحية الدخول إلى النظام المالي.' : errorMessage(e); errors.value = e.response?.data?.errors || {} }
   finally { busy.value = false; form.password = '' }

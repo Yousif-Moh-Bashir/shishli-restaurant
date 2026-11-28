@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\Auth\LogoutController;
+use App\Http\Controllers\Api\V1\Finance\ItemProfitReportController;
 use App\Http\Controllers\Api\V1\Finance\LoginController;
 use App\Http\Controllers\Api\V1\Finance\OutflowController;
 use App\Http\Controllers\Api\V1\Finance\ReportController;
@@ -11,6 +12,8 @@ use App\Http\Middleware\EnsureFinanceToken;
 use Illuminate\Support\Facades\Route;
 
 Route::post('v1/finance/login', LoginController::class)->middleware('throttle:login')->name('finance.login');
+Route::post('v1/finance/item-profits/cashier-upload', [ItemProfitReportController::class, 'cashierUpload'])
+    ->middleware('throttle:10,1')->name('finance.item-profits.cashier-upload');
 
 Route::prefix('v1/finance')->name('finance.')->middleware(['auth:sanctum', 'permission:finance.access', EnsureFinanceToken::class, 'throttle:60,1'])->group(function (): void {
     Route::post('logout', LogoutController::class)->name('logout');

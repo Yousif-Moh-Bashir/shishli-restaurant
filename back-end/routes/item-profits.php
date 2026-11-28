@@ -6,6 +6,10 @@ use App\Http\Controllers\Api\V1\Finance\ItemProfitReportController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('item-profits')->name('item-profits.')->group(function (): void {
+    Route::post('cashier-link', [ItemProfitReportController::class, 'changeCashierLink'])
+        ->middleware('permission:finance.users.manage')->name('cashier-link.change');
+    Route::post('imports', [ItemProfitReportController::class, 'import'])
+        ->middleware(['permission:finance.item_profits.reports.import', 'throttle:10,1'])->name('imports.store');
     Route::middleware('permission:finance.item_profits.view')->controller(ItemProfitAnalyticsController::class)->group(function (): void {
         Route::get('dashboard', 'dashboard')->name('dashboard');
         Route::get('analytics', 'index')->name('analytics.index');
