@@ -81,7 +81,8 @@ class FinanceApiTest extends TestCase
             if (! str_starts_with($route->uri(), 'api/v1/finance/') || ! in_array('auth:sanctum', $route->gatherMiddleware(), true)) {
                 continue;
             }
-            $uri = '/'.str_replace(['{kind}', '{uuid}', '{format}'], ['expenses', '11111111-1111-4111-8111-111111111111', 'pdf'], $route->uri());
+            $uuid = '11111111-1111-4111-8111-111111111111';
+            $uri = '/'.strtr($route->uri(), ['{kind}' => 'expenses', '{uuid}' => $uuid, '{image}' => $uuid, '{format}' => 'pdf']);
             if (str_contains($uri, '/settings/expenses')) {
                 $uri = str_replace('/settings/expenses', '/settings/sources', $uri);
             }
