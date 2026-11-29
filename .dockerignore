@@ -17,3 +17,9 @@
 docs
 docker/backups
 .local-mobile-https
+
+# Local tooling and cashier reports
+**/.kilo
+**/.preview
+**/.local-tools
+**/*.[xX][lL][sS][xX]

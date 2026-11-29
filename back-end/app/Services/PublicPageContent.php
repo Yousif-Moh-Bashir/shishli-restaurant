@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\Banner;
 use App\Models\Branch;
 use App\Models\Category;
 use App\Models\GalleryItem;
@@ -101,19 +100,9 @@ class PublicPageContent
                 $page['sections'][] = ['title' => 'تفاصيل المنتج', 'text' => $product->description];
             }
         } elseif ($path === '/') {
-            $home = Page::where('key', 'home')->with('sections')->first();
-            $page['heading'] = $brand.' للمشويات والكباب في تبوك';
-            $page['intro'] = self::HOME_DESCRIPTION;
             $page['title'] = self::HOME_TITLE;
             $page['description'] = self::HOME_DESCRIPTION;
-            if ($home?->isPublished()) {
-                $page['sections'] = $this->sections($home);
-                $banner = Banner::where('placement', 'home_hero')->orderBy('sort_order')->orderBy('id')->get()->first(fn (Banner $banner) => $banner->isPublished());
-                if ($banner?->title || $banner?->subtitle) {
-                    array_unshift($page['sections'], ['title' => $banner->title ?? '', 'text' => $banner->subtitle ?? '']);
-                }
-            }
-            $page['items'] = $this->products(featured: true);
+            $page['links'] = [];
             $page['schema'] = $this->restaurant();
         } elseif ($path === '/menu') {
             $page['heading'] = 'اختر وجبتك… على ذوقك';

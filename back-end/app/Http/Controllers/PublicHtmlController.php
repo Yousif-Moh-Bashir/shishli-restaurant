@@ -47,7 +47,8 @@ class PublicHtmlController extends Controller
             $canonical = rtrim(config('seo.site_url'), '/').$page['path'];
             $head = view('seo.head', compact('page', 'canonical'))->render();
             $shell = preg_replace('~<title>[^<]*</title>|<meta\s+(?:name="(?:description|twitter:title|twitter:description)"|property="og:(?:title|description)")\s+[^>]*>~i', '', $shell);
-            $snapshot = preg_replace('~>\s+<~', '><', view('seo.snapshot', ['page' => Arr::except($page, ['schema'])])->render());
+            // The homepage keeps the original Vue shell and uses server-rendered metadata only.
+            $snapshot = $canonicalPath === '/' ? '' : preg_replace('~>\s+<~', '><', view('seo.snapshot', ['page' => Arr::except($page, ['schema'])])->render());
             $html = str_replace(['</head>', '<div id="app"></div>'], [$head.'</head>', $snapshot.'<div id="app"></div>'], $shell);
 
             return response($html, 200, ['Cache-Control' => 'no-store']);
