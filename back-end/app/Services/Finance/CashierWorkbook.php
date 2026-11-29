@@ -11,6 +11,7 @@ use ZipArchive;
 final class CashierWorkbook
 {
     private const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+
     private const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
     public function read(string $path): array
@@ -71,6 +72,7 @@ final class CashierWorkbook
                     $report = $result;
                 }
             }
+
             return $report ?? $this->fail();
         } finally {
             $zip->close();
@@ -81,13 +83,14 @@ final class CashierWorkbook
     {
         $raw = $zip->getFromName($name, 8000001);
         $doc = new DOMDocument;
-        if (!$raw || strlen($raw) > 8000000 || !preg_match('//u', $raw)
+        if (! $raw || strlen($raw) > 8000000 || ! preg_match('//u', $raw)
             || str_contains($raw, "\0") || preg_match('/<!DOCTYPE|<!ENTITY/i', $raw)
-            || !@$doc->loadXML($raw, LIBXML_NONET)) {
+            || ! @$doc->loadXML($raw, LIBXML_NONET)) {
             $this->fail();
         }
         $xml = new DOMXPath($doc);
         $xml->registerNamespace('s', self::NS);
+
         return $xml;
     }
 
@@ -97,6 +100,7 @@ final class CashierWorkbook
         foreach ($xml->query('./s:t|./s:r/s:t', $node) as $part) {
             $text .= $part->textContent;
         }
+
         return $text;
     }
 
@@ -112,7 +116,7 @@ final class CashierWorkbook
         foreach ($rows as $row) {
             $cells = [];
             foreach ($xml->query('./s:c', $row) as $cell) {
-                if (!preg_match('/^([A-Z]{1,3})[1-9][0-9]*$/D', $cell->getAttribute('r'), $column)) {
+                if (! preg_match('/^([A-Z]{1,3})[1-9][0-9]*$/D', $cell->getAttribute('r'), $column)) {
                     $this->fail();
                 }
                 if ($xml->query('./s:f', $cell)->length) {
@@ -125,7 +129,7 @@ final class CashierWorkbook
                     default => $value,
                 };
             }
-            if (!$header) {
+            if (! $header) {
                 $labels = array_map(fn ($v) => preg_replace('/\s+/u', '', trim($v)), $cells);
                 $fields = [
                     'name' => ['الصنف', 'اسم الصنف'],
@@ -144,6 +148,7 @@ final class CashierWorkbook
                 } else {
                     $before = [...$before, ...array_values(array_filter($cells, fn ($value) => trim($value) !== ''))];
                 }
+
                 continue;
             }
             $name = $cells[$header['name']] ?? '';
@@ -154,19 +159,19 @@ final class CashierWorkbook
             }
             $quantity = strtr($quantity, array_combine(preg_split('//u', '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫', -1, PREG_SPLIT_NO_EMPTY), str_split('01234567890123456789.')));
             if (trim($name) === '' || mb_strlen($name) > 240 || mb_strlen($unit) > 80
-                || !preg_match('/^\d{1,10}(?:\.\d{1,4})?$/D', $quantity) || bccomp($quantity, '0', 4) <= 0 || count($lines) >= 250) {
+                || ! preg_match('/^\d{1,10}(?:\.\d{1,4})?$/D', $quantity) || bccomp($quantity, '0', 4) <= 0 || count($lines) >= 250) {
                 $this->fail('تحقق من بيانات سطر Excel رقم '.$row->getAttribute('r').'.');
             }
             $lines[] = ['name' => $name, 'quantity' => bcadd($quantity, '0', 4), 'unit' => $unit];
         }
-        if (!$header) {
+        if (! $header) {
             return null;
         }
-        if (!$lines) {
+        if (! $lines) {
             $this->fail('التقرير لا يحتوي على أسطر أصناف.');
         }
         $titles = array_map(fn ($value) => trim(preg_replace('/\s+/u', ' ', $value)), $before);
-        if (!array_intersect($titles, ['مجموع كميات الأصناف', 'مجموع كميات الاصناف', 'إجمالي كميات الأصناف'])) {
+        if (! array_intersect($titles, ['مجموع كميات الأصناف', 'مجموع كميات الاصناف', 'إجمالي كميات الأصناف'])) {
             $this->fail();
         }
         $printed = null;
@@ -182,6 +187,7 @@ final class CashierWorkbook
         if ($printed === null) {
             $this->fail('تعذرت قراءة وقت طباعة تقرير الكاشير.');
         }
+
         return ['printed_at' => $printed, 'lines' => $lines];
     }
 

@@ -1,7 +1,7 @@
 <?php
 
-use App\Http\Controllers\Api\V1\Finance\ItemProfitCatalogController;
 use App\Http\Controllers\Api\V1\Finance\ItemProfitAnalyticsController;
+use App\Http\Controllers\Api\V1\Finance\ItemProfitCatalogController;
 use App\Http\Controllers\Api\V1\Finance\ItemProfitReportController;
 use Illuminate\Support\Facades\Route;
 

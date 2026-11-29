@@ -4,12 +4,14 @@ namespace Tests\Feature;
 
 use App\Models\Branch;
 use App\Models\User;
+use App\Services\Finance\CashierWorkbook;
 use App\Services\Finance\FinancePermissions;
 use Database\Seeders\ItemProfitPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -20,6 +22,7 @@ class CashierWorkbookImportTest extends TestCase
     use RefreshDatabase;
 
     private const BASE = '/api/v1/finance/item-profits';
+
     private array $workbooks = [];
 
     protected function setUp(): void
@@ -111,12 +114,12 @@ class CashierWorkbookImportTest extends TestCase
 
     public function test_workbook_rejects_formulas_and_altered_templates(): void
     {
-        $reader = app(\App\Services\Finance\CashierWorkbook::class);
+        $reader = app(CashierWorkbook::class);
         foreach ([$this->workbook('<f>2+2</f><v>4</v>'), $this->workbook('<v>1</v>', 'غير صالح')] as $file) {
             try {
                 $reader->read($file->getRealPath());
                 $this->fail('Invalid workbook accepted.');
-            } catch (\Illuminate\Validation\ValidationException $exception) {
+            } catch (ValidationException $exception) {
                 $this->assertArrayHasKey('file', $exception->errors());
             }
         }
@@ -163,6 +166,7 @@ class CashierWorkbookImportTest extends TestCase
         </sheetData></worksheet>
         XML);
         $zip->close();
+
         return new UploadedFile($path, 'report.xlsx', test: true);
     }
 

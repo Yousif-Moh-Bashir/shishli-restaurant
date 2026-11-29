@@ -153,6 +153,7 @@ class ItemProfitReports
                     && (int) $duplicate->created_by === (int) $actor->id
                     && $duplicate->creation_key === $data['creation_key']
                     && $duplicate->sales_from === $data['sales_from'] && $duplicate->sales_to === $data['sales_to'], 409, 'سبق استيراد تقرير مطابق لهذا الفرع.');
+
                 return;
             }
             $uuid = $this->create($actor, [...$data, 'source' => 'cashier-xlsx', 'file_hash' => $fileHash]);
@@ -166,6 +167,7 @@ class ItemProfitReports
             $normalize = static function (string $name): string {
                 $name = \Normalizer::normalize($name, \Normalizer::FORM_KC) ?: $name;
                 $name = preg_replace('/[\x{064B}-\x{065F}\x{0670}\x{0640}]/u', '', $name);
+
                 return mb_strtolower(trim(preg_replace('/\s+/u', ' ', strtr($name, ['أ' => 'ا', 'إ' => 'ا', 'آ' => 'ا', 'ٱ' => 'ا', 'ى' => 'ي']))));
             };
             foreach ($items as $item => $name) {
