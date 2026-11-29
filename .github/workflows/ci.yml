@@ -251,6 +251,8 @@ jobs:
         env:
           VITE_API_BASE_URL: /api/v1
         run: npm run build
+      - name: Build Finance frontend and OCR assets
+        run: npm run build:finance
 
   docker:
     name: Docker Compose / production builds
