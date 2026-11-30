@@ -8,6 +8,7 @@ use App\Http\Resources\Finance\RecordResource;
 use App\Http\Responses\ApiResponse;
 use App\Models\Finance\RevenueDay;
 use App\Services\Finance\FinanceAccess;
+use App\Services\Finance\FinanceOperation;
 use App\Services\Finance\FinanceQuery;
 use App\Services\Finance\RevenueService;
 use App\Services\Finance\ValidationMessages;
@@ -28,7 +29,11 @@ class RevenueController extends Controller
         $filters = $this->query->filters($request);
         $query = $this->query->apply(RevenueDay::query(), $request, $filters);
         if (! empty($filters['status'])) {
-            $query->where('status', $filters['status']);
+            if ($filters['status'] === 'cancelled') {
+                $query->whereNotNull('cancelled_at');
+            } else {
+                $query->whereNull('cancelled_at')->where('status', $filters['status']);
+            }
         }
         if (! empty($filters['source_uuid'])) {
             $query->whereHas('lines.source', fn ($q) => $q->where('uuid', $filters['source_uuid']));
@@ -62,5 +67,13 @@ class RevenueController extends Controller
         $data = $request->validate(['version' => ['required', 'integer', 'min:1']], ValidationMessages::messages(), ValidationMessages::attributes());
 
         return ApiResponse::success($this->resource($this->service->approve($request->user(), $uuid, (int) $data['version'])));
+    }
+
+    public function cancel(Request $request, string $uuid, FinanceOperation $operations): JsonResponse
+    {
+        $data = $request->validate(['version' => ['required', 'integer', 'min:1'], 'reason' => ['required', 'string', 'min:5', 'max:2000']], ValidationMessages::messages(), ValidationMessages::attributes());
+        $day = $operations->cancel($request->user(), RevenueDay::class, 'revenues', $uuid, (int) $data['version'], $data['reason']);
+
+        return ApiResponse::success($this->resource($day));
     }
 }

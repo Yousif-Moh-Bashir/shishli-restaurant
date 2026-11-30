@@ -21,6 +21,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Role;
@@ -80,7 +81,8 @@ class FinanceApiTest extends TestCase
             if (! str_starts_with($route->uri(), 'api/v1/finance/') || ! in_array('auth:sanctum', $route->gatherMiddleware(), true)) {
                 continue;
             }
-            $uri = '/'.str_replace(['{kind}', '{uuid}', '{format}'], ['expenses', '11111111-1111-4111-8111-111111111111', 'pdf'], $route->uri());
+            $uuid = '11111111-1111-4111-8111-111111111111';
+            $uri = '/'.strtr($route->uri(), ['{kind}' => 'expenses', '{uuid}' => $uuid, '{image}' => $uuid, '{format}' => 'pdf']);
             if (str_contains($uri, '/settings/expenses')) {
                 $uri = str_replace('/settings/expenses', '/settings/sources', $uri);
             }
@@ -142,7 +144,7 @@ class FinanceApiTest extends TestCase
         $this->assertSame($total, $day->total);
         $this->assertDatabaseHas('finance_revenue_lines', ['revenue_day_id' => $day->id, 'source_id' => $sources['keeta']->id, 'amount' => '0.00']);
         $this->assertDatabaseCount('finance_audit_logs', 1);
-        $this->putJson('/api/v1/finance/revenues/'.$uuid, [...$data, 'version' => 1])->assertOk()->assertJsonPath('data.total', $total);
+        $this->putJson('/api/v1/finance/revenues/'.$uuid, [...$data, 'version' => 1, 'reason' => 'تصحيح التوزيع'])->assertOk()->assertJsonPath('data.total', $total);
         $this->assertSame(5, $day->lines()->count());
     }
 
@@ -171,7 +173,7 @@ class FinanceApiTest extends TestCase
         $data = $this->revenue($branch);
         $uuid = $this->postJson('/api/v1/finance/revenues', $data)->assertCreated()->json('data.uuid');
         $empty = array_map(fn (array $line): array => [...$line, 'amount' => ''], $data['lines']);
-        $this->putJson('/api/v1/finance/revenues/'.$uuid, [...$data, 'lines' => $empty, 'version' => 1])->assertUnprocessable()->assertJsonValidationErrors('lines');
+        $this->putJson('/api/v1/finance/revenues/'.$uuid, [...$data, 'lines' => $empty, 'version' => 1, 'reason' => 'تصحيح التوزيع'])->assertUnprocessable()->assertJsonValidationErrors('lines');
         $this->assertDatabaseHas('finance_revenue_days', ['uuid' => $uuid, 'total' => '100.30', 'version' => 1]);
         $this->assertDatabaseCount('finance_revenue_lines', 2);
         $this->assertDatabaseCount('finance_audit_logs', 1);
@@ -185,7 +187,7 @@ class FinanceApiTest extends TestCase
         $uuid = $this->postJson('/api/v1/finance/revenues', $data)->json('data.uuid');
         $this->postJson("/api/v1/finance/revenues/$uuid/approve", ['version' => 1])->assertOk()->assertJsonPath('data.status', 'approved')->assertJsonPath('data.approver.uuid', $actor->uuid);
         $this->postJson("/api/v1/finance/revenues/$uuid/approve", ['version' => 2])->assertConflict();
-        $this->putJson("/api/v1/finance/revenues/$uuid", [...$data, 'version' => 2])->assertConflict();
+        $this->putJson("/api/v1/finance/revenues/$uuid", [...$data, 'version' => 2, 'reason' => 'تصحيح التوزيع'])->assertConflict();
         $corrected = [...$this->revenue($branch, '150.10'), 'version' => 2, 'reason' => 'تصحيح مبلغ الشبكة'];
         $this->postJson("/api/v1/finance/revenues/$uuid/correct", $corrected)->assertOk()->assertJsonPath('data.total', '150.30')->assertJsonPath('data.version', 3);
         $log = AuditLog::where('action', 'revenues.correct')->firstOrFail();
@@ -201,8 +203,9 @@ class FinanceApiTest extends TestCase
         $this->actor();
         $data = $this->revenue(Branch::factory()->create());
         $uuid = $this->postJson('/api/v1/finance/revenues', $data)->json('data.uuid');
-        $this->putJson("/api/v1/finance/revenues/$uuid", [...$data, 'version' => 1])->assertOk();
-        $this->putJson("/api/v1/finance/revenues/$uuid", [...$data, 'version' => 1])->assertConflict();
+        $this->putJson("/api/v1/finance/revenues/$uuid", [...$data, 'version' => 1])->assertUnprocessable()->assertJsonValidationErrors('reason');
+        $this->putJson("/api/v1/finance/revenues/$uuid", [...$data, 'version' => 1, 'reason' => 'تصحيح التوزيع'])->assertOk();
+        $this->putJson("/api/v1/finance/revenues/$uuid", [...$data, 'version' => 1, 'reason' => 'تصحيح التوزيع'])->assertConflict();
         $this->postJson("/api/v1/finance/revenues/$uuid/approve", ['version' => 2])->assertOk();
         $this->postJson("/api/v1/finance/revenues/$uuid/correct", [...$data, 'version' => 3])->assertUnprocessable()->assertJsonStructure(['errors' => ['reason']]);
     }
@@ -266,6 +269,72 @@ class FinanceApiTest extends TestCase
         $this->assertDatabaseCount('orders', 0);
     }
 
+    public static function correctableOutflows(): array
+    {
+        return [['expenses'], ['purchases']];
+    }
+
+    #[DataProvider('correctableOutflows')]
+    public function test_outflow_replay_similarity_edit_and_cancellation_preserve_original_and_totals(string $kind): void
+    {
+        $actor = $this->actor();
+        $branch = Branch::factory()->create();
+        $data = [...$this->outflow($branch, $kind), 'creation_key' => (string) Str::uuid()];
+        if ($kind === 'purchases') {
+            $data['invoice_number'] = null;
+        }
+        $url = '/api/v1/finance/'.$kind;
+        $id = $this->postJson($url, $data)->assertCreated()->json('data.uuid');
+        $this->postJson($url, $data)->assertCreated()->assertJsonPath('data.uuid', $id);
+        $this->postJson($url, [...$data, 'amount' => '44.00'])->assertConflict();
+        $similar = [...$data, 'creation_key' => (string) Str::uuid(), 'description' => 'دفعة مشروعة أخرى'];
+        $this->postJson($url, $similar)->assertConflict()->assertJsonStructure(['errors' => ['confirm_similar']]);
+        $this->postJson($url, [...$similar, 'confirm_similar' => true])->assertCreated();
+
+        $edit = [...$data, 'amount' => '30.00', 'version' => 1, 'reason' => 'تصحيح قيمة الدفعة'];
+        unset($edit['creation_key']);
+        $this->postJson("$url/$id", $edit)->assertOk()->assertJsonPath('data.version', 2);
+        $report = '/api/v1/finance/reports?from='.$data['date'].'&to='.$data['date'];
+        $this->getJson($report)->assertOk()->assertJsonPath("data.totals.$kind", '50.25');
+        $this->postJson("$url/$id/cancel", ['version' => 1, 'reason' => 'إلغاء تسجيل زائد'])->assertConflict();
+        $this->postJson("$url/$id/cancel", ['version' => 2])->assertUnprocessable();
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $this->postJson("$url/$id/cancel", ['version' => 2, 'reason' => 'إلغاء تسجيل زائد'])->assertOk()->assertJsonPath('data.version', 3);
+        }
+        $this->postJson("$url/$id", [...$edit, 'version' => 3])->assertConflict();
+        $this->assertDatabaseCount('finance_'.$kind, 2);
+        $this->getJson($report)->assertOk()->assertJsonPath("data.totals.$kind", '20.25')->assertJsonPath("data.today.$kind", '20.25');
+        $audit = AuditLog::where('subject_uuid', $id)->where('action', $kind.'.cancel')->sole();
+        $this->assertSame($actor->id, $audit->user_id);
+        $this->assertSame('30.00', $audit->old_values['amount']);
+        $this->assertNotNull($audit->new_values['cancelled_at']);
+        $this->getJson('/api/v1/finance/audit?subject_uuid='.$id)->assertOk()->assertJsonCount(3, 'data.data');
+        $this->actor('finance_entry');
+        $this->postJson("$url/$id/cancel", ['version' => 3, 'reason' => 'إلغاء تسجيل زائد'])->assertForbidden();
+    }
+
+    public function test_revenue_replay_correction_and_cancellation_preserve_the_record_and_exclude_it_from_reports(): void
+    {
+        $this->actor();
+        $data = [...$this->revenue(Branch::factory()->create()), 'creation_key' => (string) Str::uuid()];
+        $url = '/api/v1/finance/revenues';
+        $id = $this->postJson($url, $data)->assertCreated()->json('data.uuid');
+        $this->postJson($url, $data)->assertCreated()->assertJsonPath('data.uuid', $id);
+        $this->postJson("$url/$id/approve", ['version' => 1])->assertOk();
+        $report = '/api/v1/finance/reports?from='.$data['date'].'&to='.$data['date'];
+        $this->getJson($report)->assertOk()->assertJsonPath('data.totals.revenues', '100.30');
+        $data['lines'][0]['amount'] = '90.10';
+        unset($data['creation_key']);
+        $this->postJson("$url/$id/correct", [...$data, 'version' => 2, 'reason' => 'تصحيح قيمة الإقفال'])->assertOk();
+        $this->getJson($report)->assertOk()->assertJsonPath('data.totals.revenues', '90.30');
+        $this->postJson("$url/$id/cancel", ['version' => 3, 'reason' => 'إلغاء إقفال خاطئ'])->assertOk()->assertJsonPath('data.status', 'cancelled');
+        $this->getJson($report)->assertOk()->assertJsonPath('data.totals.revenues', '0.00');
+        $this->postJson("$url/$id/correct", [...$data, 'version' => 4, 'reason' => 'تصحيح قيمة الإقفال'])->assertConflict();
+        $this->assertDatabaseCount('finance_revenue_days', 1);
+        $this->assertDatabaseCount('finance_revenue_lines', 2);
+        $this->assertDatabaseHas('finance_audit_logs', ['subject_uuid' => $id, 'action' => 'revenues.cancel']);
+    }
+
     public static function emptyPurchaseSuppliers(): array
     {
         return ['blank' => [''], 'null' => [null], 'omitted' => ['omit']];
@@ -282,10 +351,10 @@ class FinanceApiTest extends TestCase
             $data['invoice_number'] = $value;
             $data['description'] = $value;
         }
-        for ($i = 0; $i < 2; $i++) {
-            $this->postJson('/api/v1/finance/purchases', $data)->assertCreated()
-                ->assertJsonPath('data.amount', '20.25');
-        }
+        $this->postJson('/api/v1/finance/purchases', $data)->assertCreated()->assertJsonPath('data.amount', '20.25');
+        $this->postJson('/api/v1/finance/purchases', $data)->assertConflict()->assertJsonStructure(['errors' => ['confirm_similar']]);
+        $this->postJson('/api/v1/finance/purchases', [...$data, 'confirm_similar' => true, 'creation_key' => (string) Str::uuid()])
+            ->assertCreated()->assertJsonPath('data.amount', '20.25');
         $this->assertDatabaseCount('finance_purchases', 2);
         $this->assertDatabaseHas('finance_purchases', ['invoice_number' => null, 'description' => '']);
         $record = Purchase::firstOrFail();

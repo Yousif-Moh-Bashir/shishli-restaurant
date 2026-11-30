@@ -31,6 +31,18 @@ return [
     */
 
     'connections' => [
+        'item_profits' => [
+            'driver' => 'mysql',
+            'host' => env('ITEM_PROFIT_DB_HOST', 'mysql'),
+            'port' => env('ITEM_PROFIT_DB_PORT', '3306'),
+            'database' => env('ITEM_PROFIT_DB_DATABASE', 'shishli_item_profits'),
+            'username' => env('ITEM_PROFIT_DB_USERNAME', 'item_profit_app'),
+            'password' => env('ITEM_PROFIT_DB_PASSWORD'),
+            'charset' => 'utf8mb4',
+            'collation' => 'utf8mb4_unicode_ci',
+            'prefix' => '',
+            'strict' => true,
+        ],
 
         'sqlite' => [
             'driver' => 'sqlite',

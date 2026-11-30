@@ -23,7 +23,7 @@ class ReportService
         $length = match ($group) {
             'year' => 4, 'month' => 7, default => 10
         };
-        $days = $this->query->apply(RevenueDay::where('status', 'approved'), $request, $filters)->with('lines.source')->orderBy('date');
+        $days = $this->query->apply(RevenueDay::where('status', 'approved')->whereNull('cancelled_at'), $request, $filters)->with('lines.source')->orderBy('date');
         foreach ($days->lazy(250) as $day) {
             $key = substr($day->date->toDateString(), 0, $length);
             foreach ($day->lines as $line) {
@@ -39,7 +39,7 @@ class ReportService
             }
         }
         foreach (['expenses' => Expense::class, 'purchases' => Purchase::class] as $kind => $class) {
-            foreach ($this->query->apply($class::query(), $request, $filters)->orderBy('date')->lazy(500) as $record) {
+            foreach ($this->query->apply($class::whereNull('cancelled_at'), $request, $filters)->orderBy('date')->lazy(500) as $record) {
                 $cents = Money::cents($record->amount);
                 $totals[$kind] += $cents;
                 $key = substr($record->date->toDateString(), 0, $length);

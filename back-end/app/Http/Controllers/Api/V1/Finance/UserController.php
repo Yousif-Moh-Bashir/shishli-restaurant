@@ -51,6 +51,10 @@ class UserController extends Controller
                 $user = User::whereKey($user->id)->lockForUpdate()->firstOrFail();
                 abort_if($user->roles()->whereNotIn('name', array_keys(FinancePermissions::roles()))->exists(), 403, 'هذا الحساب مشترك مع نظام آخر.');
                 abort_if($user->getAllPermissions()->contains(fn ($permission): bool => ! str_starts_with($permission->name, 'finance.')), 403, 'هذا الحساب يملك صلاحيات لنظام آخر.');
+                if ($data['role'] === FinancePermissions::CASHIER_IMPORT_ROLE) {
+                    abort_if($user->getDirectPermissions()->pluck('name')->diff(FinancePermissions::roles()[$data['role']])->isNotEmpty(),
+                        422, 'أزل الصلاحيات المباشرة الإضافية قبل تخصيص الحساب لرفع تقارير الكاشير فقط.');
+                }
                 abort_if($user->id === $request->user()->id && (! $data['is_active'] || $data['role'] !== 'finance_manager'), 422, 'لا يمكن إزالة صلاحياتك أو تعطيل حسابك.');
                 if ($user->hasRole('finance_manager') && (! $data['is_active'] || $data['role'] !== 'finance_manager')) {
                     abort_unless(User::role('finance_manager')->where('is_active', true)->whereKeyNot($user->id)->exists(), 422, 'يلزم وجود مدير مالي نشط.');

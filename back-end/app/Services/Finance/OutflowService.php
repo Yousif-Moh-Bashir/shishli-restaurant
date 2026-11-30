@@ -2,12 +2,15 @@
 
 namespace App\Services\Finance;
 
+use App\Http\Responses\ApiResponse;
+use App\Models\Branch;
 use App\Models\Finance\Expense;
 use App\Models\Finance\ExpenseCategory;
 use App\Models\Finance\Outflow;
 use App\Models\Finance\Purchase;
 use App\Models\Finance\Supplier;
 use App\Models\User;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +19,7 @@ use Illuminate\Validation\ValidationException;
 
 class OutflowService
 {
-    public function __construct(private FinanceAccess $access, private FinanceAudit $audit) {}
+    public function __construct(private FinanceAccess $access, private FinanceAudit $audit, private FinanceOperation $operations) {}
 
     public function model(string $kind): string
     {
@@ -33,9 +36,15 @@ class OutflowService
                 $model = $this->model($kind);
                 $record = $uuid ? $this->access->scope($model::query(), $actor)->where('uuid', $uuid)->lockForUpdate()->firstOrFail() : new $model;
                 $branch = $this->access->branch($actor, $data['branch_uuid']);
+                if (! $record->exists) {
+                    if ($existing = $this->operations->replay($record, $actor, $data, $file)) {
+                        return $existing;
+                    }
+                    Branch::whereKey($branch->id)->lockForUpdate()->firstOrFail();
+                }
                 $old = $record->exists ? $this->audit->snapshot($record) : [];
                 if ($record->exists) {
-                    abort_unless($record->version === (int) $data['version'], 409);
+                    abort_unless($record->cancelled_at === null && $record->version === (int) $data['version'], 409);
                 }
                 $purchase = $kind === 'purchases';
                 if ($purchase) {
@@ -53,8 +62,14 @@ class OutflowService
                 if ($purchase && $reference && $data['invoice_number'] !== null && Purchase::where('supplier_id', $reference->id)->where('invoice_number', $data['invoice_number'])->when($record->exists, fn ($query) => $query->whereKeyNot($record->id))->lockForUpdate()->first() !== null) {
                     throw ValidationException::withMessages(['invoice_number' => 'رقم الفاتورة مسجل لهذا المورد.']);
                 }
+                $amount = Money::decimal(Money::cents($data['amount']));
+                if (! $record->exists && empty($data['confirm_similar']) && $model::whereNull('cancelled_at')
+                    ->where('branch_id', $branch->id)->where('date', $data['date'])->where($foreignKey, $reference?->id)
+                    ->where('amount', $amount)->where('payment_method', $data['payment_method'])->lockForUpdate()->first()) {
+                    throw new HttpResponseException(ApiResponse::error('يوجد سجل مشابه في الفرع والتاريخ والمبلغ وطريقة الدفع.', ['confirm_similar' => ['راجع السجل ثم أكّد إذا كانت هذه عملية مستقلة.']], 409));
+                }
                 $record->fill(Arr::only($data, ['date', 'description', 'payment_method', ...($purchase ? ['invoice_number'] : [])]));
-                $record->amount = Money::decimal(Money::cents($data['amount']));
+                $record->amount = $amount;
                 $record->branch_id = $branch->id;
                 $record->$foreignKey = $reference?->id;
                 $record->version = $record->exists ? $record->version + 1 : 1;

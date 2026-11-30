@@ -47,7 +47,8 @@ class RevenueRequest extends FinanceRequest
             'lines.*.source_uuid' => ['required', 'uuid', 'distinct', 'exists:finance_revenue_sources,uuid'],
             'lines.*.amount' => ['required', Money::RULE],
             'version' => [$this->route('uuid') ? 'required' : 'sometimes', 'integer', 'min:1'],
-            'reason' => [$this->routeIs('finance.revenues.correct') ? 'required' : 'nullable', 'string', 'min:5', 'max:2000'],
+            'reason' => [$this->route('uuid') ? 'required' : 'nullable', 'string', 'min:5', 'max:2000'],
+            'creation_key' => [$this->route('uuid') ? 'prohibited' : 'sometimes', 'uuid'],
         ];
     }
 }

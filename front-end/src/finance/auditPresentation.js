@@ -3,6 +3,7 @@ import { currency } from './utils.js'
 export const auditActions = {
   'revenues.create': 'تسجيل إيرادات', 'revenues.update': 'تعديل مسودة', 'revenues.approve': 'اعتماد إقفال', 'revenues.correct': 'تصحيح إقفال',
   'expenses.create': 'إضافة مصروف', 'expenses.update': 'تعديل مصروف', 'purchases.create': 'إضافة مشتريات', 'purchases.update': 'تعديل مشتريات',
+  'revenues.cancel': 'إلغاء إيرادات', 'expenses.cancel': 'إلغاء مصروف', 'purchases.cancel': 'إلغاء مشتريات',
   'users.create': 'إنشاء مستخدم', 'users.update': 'تعديل مستخدم', 'users.bootstrap_manager': 'منح صلاحية مدير مالي', 'reports.export': 'تصدير تقرير',
   'sources.create': 'إضافة مصدر', 'sources.update': 'تعديل مصدر', 'categories.create': 'إضافة تصنيف', 'categories.update': 'تعديل تصنيف',
   'suppliers.create': 'إضافة مورد', 'suppliers.update': 'تعديل مورد',
@@ -38,10 +39,14 @@ function entries(snapshot, refs) {
   add('roles', 'الأدوار', value => Array.isArray(value) && value.length ? value.map(role => roles[role] || 'دور آخر').join('، ') : 'لا توجد أدوار')
   add('branch_uuids', 'الفروع المسموحة', value => Array.isArray(value) && value.length ? value.map(id => reference(id, refs.branches, 'غير مسجل', 'فرع مسجل')).join('، ') : 'لا توجد فروع')
   add('branch_id', 'الفرع', value => reference(value, refs.branches, 'غير مسجل', 'فرع مسجل'))
+  add('branch_uuid', 'الفرع', value => reference(value, refs.branches, 'غير مسجل', 'فرع مسجل'))
   add('supplier_id', 'المورد', value => reference(value, refs.suppliers, 'شراء مباشر — بدون مورد', 'مورد مسجل'))
+  add('supplier_uuid', 'المورد', value => reference(value, refs.suppliers, 'شراء مباشر — بدون مورد', 'مورد مسجل'))
   add('category_id', 'التصنيف', value => reference(value, refs.categories, 'غير مسجل', 'تصنيف مسجل'))
+  add('category_uuid', 'التصنيف', value => reference(value, refs.categories, 'غير مسجل', 'تصنيف مسجل'))
   add('notes', 'ملاحظات')
   add('approved_at', 'وقت الاعتماد', value => auditDateTime(value, refs.timezone))
+  add('cancelled_at', 'وقت الإلغاء', value => auditDateTime(value, refs.timezone))
   add('attachment_changed', 'المرفق', value => flag(value) ? 'تم إرفاق ملف جديد' : 'لم يُرفق ملف جديد')
   add('format', 'صيغة التقرير', value => ({ pdf: 'PDF', xlsx: 'Excel' })[value] || 'غير مسجلة')
   if (Array.isArray(snapshot.lines)) snapshot.lines.forEach((line, index) => {

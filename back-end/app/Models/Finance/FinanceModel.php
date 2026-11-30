@@ -7,7 +7,7 @@ use Illuminate\Support\Str;
 
 abstract class FinanceModel extends Model
 {
-    protected $hidden = ['id', 'branch_id', 'created_by', 'approved_by', 'attachment_path', 'category_id', 'supplier_id'];
+    protected $hidden = ['id', 'branch_id', 'created_by', 'approved_by', 'attachment_path', 'category_id', 'supplier_id', 'creation_key', 'creation_hash'];
 
     protected static function booted(): void
     {
