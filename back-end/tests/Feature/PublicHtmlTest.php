@@ -37,7 +37,12 @@ class PublicHtmlTest extends TestCase
             ->assertSee('طبق &lt;script&gt; للاختبار', false)->assertSee('وصف منشور')->assertSee('/storage/products/seo.webp')
             ->assertDontSee('987.65')->assertDontSee('available')->assertDontSee('noindex')->assertDontSee('<script> للاختبار', false);
         $this->get('/menu')->assertOk()->assertSee('href="'.$path.'"', false);
-        $this->get('/')->assertOk()->assertSee('href="'.$path.'"', false);
+        $this->get('/')->assertOk()
+            ->assertSee('<link rel="canonical" href="https://shishlifresh.com/">', false)
+            ->assertSee('id="restaurant-jsonld"', false)
+            ->assertSee('<div id="app"></div>', false)
+            ->assertDontSee('id="prerender-root"', false)
+            ->assertDontSee('href="'.$path.'"', false);
         $product->update(['name' => 'اسم جديد']);
         $this->get($path)->assertOk()->assertSee('اسم جديد')->assertDontSee('للاختبار');
         $product->update(['is_active' => false]);
