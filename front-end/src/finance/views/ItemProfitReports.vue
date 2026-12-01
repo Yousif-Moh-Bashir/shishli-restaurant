@@ -425,6 +425,7 @@ onUnmounted(() => {
   <FinanceModal v-if="action" :title="eventNames[action.kind]" :busy="busy" @close="action = null">
     <form @submit.prevent="applyAction"><div class="modal-body">
       <p v-if="error" role="alert">{{ error }}</p><FieldErrors :errors="errors" />
+      <p v-if="action.kind === 'approve'">هل أنت متأكد من اعتماد هذا التقرير؟</p>
       <p v-if="action.kind === 'correct'">تبقى النسخة الحالية محتسبة حتى اعتماد التصحيح.</p>
       <p v-if="action.kind === 'cancel'">يبقى التقرير محفوظًا ويُستبعد من الأرباح.</p>
       <label v-if="action.kind !== 'approve' || report.warnings?.length || errors.overlap_reason">السبب<textarea v-model.trim="action.reason" minlength="5" maxlength="2000" required /></label>
