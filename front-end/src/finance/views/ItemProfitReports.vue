@@ -383,6 +383,7 @@ onUnmounted(() => {
           </tr></tbody>
         </table></div>
         <div class="review-summary">
+          <p v-if="usesCatalogBaseline" class="review-feedback" role="status">سبق تاريخ التقرير تسجيل بعض الأسعار أو التكاليف. استُخدم أول سعر أو تكلفة مسجّلة لكل قيمة غير متاحة في تاريخ التقرير.</p>
           <dl v-if="totals" class="report-totals"><div v-for="(label, key) in fields" :key="key"><dt>{{ label }}</dt><dd :class="{ negative: Number(totals[key]) < 0 }"><bdi>{{ display(totals[key], key) }}</bdi></dd></div></dl>
           <p v-if="unmatchedCount" class="review-feedback" role="status">أصناف غير معرّفة <bdi>{{ display(unmatchedCount, 'count') }}</bdi></p>
           <p v-else-if="editable && totals && !totals.complete" class="review-feedback">الإجماليات جزئية. راجع الكميات والأسطر المشمولة.</p>
@@ -486,4 +487,3 @@ onUnmounted(() => {
   .line-controls button, .review-summary button { min-height: 44px; }
 }
 </style>
-          <p v-if="usesCatalogBaseline" class="review-feedback" role="status">سبق تاريخ التقرير تسجيل بعض الأسعار أو التكاليف. استُخدم أول سعر أو تكلفة مسجّلة لكل قيمة غير متاحة في تاريخ التقرير.</p>
