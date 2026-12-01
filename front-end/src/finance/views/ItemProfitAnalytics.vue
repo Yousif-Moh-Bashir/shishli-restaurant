@@ -161,7 +161,7 @@ onUnmounted(() => request?.abort())
       <div class="stats-grid profit-stats">
         <article v-for="(title, key) in fields" v-show="key !== 'items' || mode === 'dashboard'" :key="key" class="card stat">
           <div><span>{{ title }}</span><span class="stat-symbol"><FinanceIcon :name="statIcons[key]" /></span></div>
-          <strong :class="{ negative: Number(data.totals[key]) < 0 }"><bdi>{{ display(data.totals[key], key, viewItem) }}</bdi></strong>
+          <strong :class="{ negative: Number(data.totals[key]) < 0 }"><bdi>{{ display(data.totals[key], key) }}</bdi></strong>
         </article>
         <template v-if="mode === 'dashboard'">
           <article class="card stat"><div><span>التقارير المعتمدة</span><span class="stat-symbol"><FinanceIcon name="badge-check" /></span></div><strong><bdi>{{ display(data.approved, 'count') }}</bdi></strong></article>
@@ -198,7 +198,7 @@ onUnmounted(() => request?.abort())
             <td><span class="finance-cell-label">الصنف</span><RouterLink class="finance-cell-value" :to="itemLink(row)">{{ row.name }}</RouterLink></td>
             <td><span class="finance-cell-label">التصنيف</span><span class="finance-cell-value">{{ row.category ?? 'غير مصنف' }}</span></td>
             <td v-for="key in ['quantity','sales','cost','profit','margin','average_profit','contribution']" :key="key"
-              :class="{ negative: Number(row[key]) < 0 }"><span class="finance-cell-label">{{ itemColumns[key] }}</span><bdi class="finance-cell-value">{{ display(row[key], key, true) }}</bdi></td>
+              :class="{ negative: Number(row[key]) < 0 }"><span class="finance-cell-label">{{ itemColumns[key] }}</span><bdi class="finance-cell-value">{{ display(row[key], key) }}</bdi></td>
           </tr></tbody>
         </table></div>
         <p v-if="!data.rows.data.length" class="muted">لا توجد أصناف تطابق الفلاتر.</p>
@@ -223,7 +223,7 @@ onUnmounted(() => request?.abort())
         <div class="table-wrap"><table><thead><tr><th>التقرير</th><th>فترة المبيعات</th><th>الكمية</th><th>المبيعات</th><th>التكلفة</th><th>الربح</th></tr></thead>
           <tbody><tr v-for="row in data.reports.data" :key="row.uuid"><td><RouterLink :to="'/item-profits/reports/' + row.uuid">{{ row.reference }}</RouterLink></td>
             <td><bdi>{{ dateRange(row) }}</bdi></td><td v-for="key in ['quantity','sales','cost','profit']" :key="key"
-              :class="{ negative: Number(row[key]) < 0 }"><bdi>{{ display(row[key], key, true) }}</bdi></td>
+              :class="{ negative: Number(row[key]) < 0 }"><bdi>{{ display(row[key], key) }}</bdi></td>
           </tr></tbody></table></div>
         <p v-if="!data.reports.data.length" class="muted">لا توجد تقارير معتمدة لهذا الصنف في الفترة.</p>
         <Pagination :meta="data.reports" @page="load" />

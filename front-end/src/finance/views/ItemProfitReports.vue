@@ -1,5 +1,5 @@
 <script setup>
-import { formatItemProfit as display } from '../itemProfitFormat'
+import { formatItemProfit as display, parseQuantityInput, quantityInputValue } from '../itemProfitFormat'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { itemProfitReportsApi as api, itemProfitsApi } from '../itemProfitsApi'
@@ -41,6 +41,7 @@ const payload = computed(() => ({
 }))
 const baseline = ref('')
 const dirty = computed(() => editable.value && baseline.value !== JSON.stringify(payload.value))
+const invalidQuantity = computed(() => lines.value.some(line => line.quantityDraft != null))
 const totals = computed(() => priced.value?.totals ?? report.value?.totals)
 const lineValues = computed(() => new Map((priced.value?.lines ?? report.value?.lines ?? []).map(line => [line.position, line])))
 const unmatchedCount = computed(() => lines.value.filter(line => !line.excluded && !line.item_uuid).length)
@@ -126,6 +127,16 @@ function addLine() {
   const row = { position, item_uuid: '', quantity: '', excluded: false, extracted_name: '' }
   lines.value.push(row)
   return lines.value[lines.value.length - 1]
+}
+
+function updateQuantity(line, event) {
+  const input = event.currentTarget
+  const value = parseQuantityInput(input.value)
+  line.quantityDraft = value === null ? input.value : null
+  if (value !== null) {
+    line.quantity = value
+    input.value = value
+  }
 }
 
 function applyOcr(rows) {
@@ -310,10 +321,10 @@ onUnmounted(() => {
           توجد تقارير معتمدة متداخلة أو مشابهة. يتطلب الاعتماد سببًا موثقًا.
           <ul><li v-for="warning in report.warnings" :key="warning.uuid"><RouterLink :to="`/item-profits/reports/${warning.uuid}`">{{ warning.sales_from }} – {{ warning.sales_to }}</RouterLink></li></ul>
         </div>
-        <div v-if="editable" class="actions">
-          <label>بحث سريع عن الأصناف<input v-model.trim="search" maxlength="160" placeholder="اسم الصنف أو اسم الكاشير"></label>
-          <button type="button" @click="addLine()"><FinanceIcon name="plus" />إضافة سطر</button>
-          <button v-if="session.can('item_profits.catalog.manage')" type="button" @click="openItem(null)"><FinanceIcon name="plus" />إضافة صنف جديد</button>
+        <div v-if="editable" class="report-toolbar">
+          <input v-model.trim="search" type="search" maxlength="160" aria-label="بحث سريع عن الأصناف" placeholder="اسم الصنف أو اسم الكاشير">
+          <button type="button" aria-label="إضافة سطر" title="إضافة سطر" @click="addLine()"><FinanceIcon name="plus" /><span>إضافة سطر</span></button>
+          <button v-if="session.can('item_profits.catalog.manage')" type="button" aria-label="إضافة صنف جديد" title="إضافة صنف جديد" @click="openItem(null)"><FinanceIcon name="tags" /><span>إضافة صنف جديد</span></button>
         </div>
         <button v-if="editable && images.length && !showOcr" type="button" @click="showOcr = true">قراءة صور الكاشير تلقائيًا</button>
         <ItemProfitOcr v-if="editable && showOcr" :key="report.uuid" :photos="images" :branch="report.branch_uuid" :apply="applyOcr" />
@@ -327,7 +338,7 @@ onUnmounted(() => {
               <template v-if="editable">
                 <input v-if="line.extracted_unit == null" v-model.trim="line.extracted_name" maxlength="240" aria-label="اسم الكاشير" placeholder="اسم الكاشير">
                 <span v-else>{{ line.extracted_name }}</span>
-                <small v-if="line.extracted_quantity != null">الكمية المستخرجة <bdi>{{ display(line.extracted_quantity, 'quantity', true) }}</bdi></small>
+                <small v-if="line.extracted_quantity != null">الكمية المستخرجة <bdi>{{ display(line.extracted_quantity, 'quantity') }}</bdi></small>
                 <select v-model="line.item_uuid" aria-label="الصنف المطابق" @change="line.name = items.find(item => item.uuid === line.item_uuid)?.name">
                   <option value="">اختر الصنف</option>
                   <option v-if="line.item_uuid && !items.some(item => item.uuid === line.item_uuid)" :value="line.item_uuid">{{ line.name }}</option>
@@ -341,7 +352,11 @@ onUnmounted(() => {
               <template v-else>{{ line.name || line.extracted_name || '—' }}</template>
               </div>
             </td>
-            <td><div class="finance-cell-value"><input v-if="editable" :value="line.quantity" dir="ltr" inputmode="decimal" aria-label="الكمية المباعة" @input="line.quantity = normalizeAmountInput($event)"><bdi v-else>{{ display(line.quantity, 'quantity', true) }}</bdi>
+            <td><div class="finance-cell-value">
+              <input v-if="editable" :value="line.quantityDraft ?? quantityInputValue(line.quantity)" dir="ltr" inputmode="numeric" aria-label="الكمية المباعة"
+                :aria-invalid="line.quantityDraft != null || undefined" :aria-describedby="line.quantityDraft != null ? 'quantity-error-' + line.position : undefined" @input="updateQuantity(line, $event)">
+              <bdi v-else>{{ display(line.quantity, 'quantity') }}</bdi>
+              <small v-if="line.quantityDraft != null" :id="'quantity-error-' + line.position" role="alert">أدخل عددًا صحيحًا موجبًا (حتى 10 أرقام).</small>
               <small v-if="line.extracted_unit">الوحدة <bdi>{{ line.extracted_unit }}</bdi></small>
             </div></td>
             <td v-for="(label, key) in priceFields" :key="key" :class="{ negative: Number(lineValues.get(line.position)?.[key]) < 0 }"><span class="finance-cell-label">{{ label }}</span><bdi class="finance-cell-value">{{ display(lineValues.get(line.position)?.[key], key) }}</bdi></td>
@@ -356,8 +371,8 @@ onUnmounted(() => {
           <p v-if="unmatchedCount" class="review-feedback" role="status">أصناف غير معرّفة <bdi>{{ display(unmatchedCount, 'count') }}</bdi></p>
           <p v-else-if="editable && totals && !totals.complete" class="review-feedback">الإجماليات جزئية. راجع الكميات والأسطر المشمولة.</p>
           <div class="actions">
-          <button v-if="editable" class="primary" type="button" :disabled="busy || !dirty" @click="saveReview"><FinanceIcon name="badge-check" />حفظ المراجعة</button>
-          <button v-if="report.status === 'draft' && can('approve')" type="button" :disabled="busy || dirty || !report.totals?.complete" @click="openAction('approve')"><FinanceIcon name="badge-check" />اعتماد التقرير</button>
+          <button v-if="editable" class="primary" type="button" :disabled="busy || !dirty || invalidQuantity" @click="saveReview"><FinanceIcon name="badge-check" />حفظ المراجعة</button>
+          <button v-if="report.status === 'draft' && can('approve')" type="button" :disabled="busy || dirty || invalidQuantity || !report.totals?.complete" @click="openAction('approve')"><FinanceIcon name="badge-check" />اعتماد التقرير</button>
           <button v-if="report.status === 'approved' && can('correct')" type="button" :disabled="busy" @click="openAction('correct')"><FinanceIcon name="pencil" />إنشاء نسخة تصحيح</button>
           <button v-if="['draft', 'approved'].includes(report.status) && can('correct')" type="button" :disabled="busy" @click="openAction('cancel')"><FinanceIcon name="x" />إلغاء التقرير</button>
           </div>
@@ -401,7 +416,7 @@ onUnmounted(() => {
       <p>بعد: {{ statusNames[history.after?.status] || '—' }} · <bdi>{{ display(history.after?.totals?.profit) }}</bdi></p>
       <section v-for="(snapshot, label) in { 'الأسطر السابقة': history.before, 'الأسطر الجديدة': history.after }" :key="label">
         <template v-if="snapshot?.lines"><h3>{{ label }}</h3><p>{{ snapshot.sales_from }} – {{ snapshot.sales_to }}</p>
-          <ul><li v-for="line in snapshot.lines" :key="line.position">{{ line.name || line.extracted_name }} · <bdi>{{ display(line.quantity, 'quantity', true) }}</bdi> · <bdi>{{ display(line.sale_price) }}</bdi> · <bdi>{{ display(line.production_cost) }}</bdi> <small v-if="line.excluded">(مستبعد)</small></li></ul>
+          <ul><li v-for="line in snapshot.lines" :key="line.position">{{ line.name || line.extracted_name }} · <bdi>{{ display(line.quantity, 'quantity') }}</bdi> · <bdi>{{ display(line.sale_price) }}</bdi> · <bdi>{{ display(line.production_cost) }}</bdi> <small v-if="line.excluded">(مستبعد)</small></li></ul>
         </template>
       </section>
     </div>
@@ -415,6 +430,12 @@ onUnmounted(() => {
 .report-panel figure { margin: .6rem 0; }
 .report-panel img { display: block; max-width: 100%; max-height: 30rem; object-fit: contain; }
 .report-submit { margin-block-start: .75rem; }
+.report-toolbar { display: flex; align-items: center; gap: .5rem; margin-block: .65rem; }
+.report-toolbar input { flex: 1; min-inline-size: 0; block-size: 44px; }
+.report-toolbar button {
+  display: inline-flex; align-items: center; justify-content: center; gap: .375rem;
+  flex: none; block-size: 44px; white-space: nowrap; padding: 0 .75rem; font-size: 13px;
+}
 .review-workspace { margin-block: .75rem; border: 1px solid var(--line); border-radius: 10px; }
 .cashier-line-table { max-block-size: min(52dvh, 36rem); overflow: auto; }
 .cashier-line-table th { position: sticky; inset-block-start: 0; z-index: 1; box-shadow: 0 1px var(--line); }
@@ -437,6 +458,10 @@ onUnmounted(() => {
 .report-totals dd { margin: 0; font-weight: 700; }
 @media (max-width: 760px) { .report-layout { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 600px) {
+  .report-toolbar { gap: .375rem; }
+  .report-toolbar input { padding-inline: .5rem; font-size: 13px; }
+  .report-toolbar button { inline-size: 44px; padding: 0; }
+  .report-toolbar button span { display: none; }
   .report-panel { padding: .65rem; }
   .cashier-line-table td:first-child { min-inline-size: 10rem; }
   .line-controls input, .line-controls select, .cashier-line-table td:nth-child(2) input { min-height: 44px; }
