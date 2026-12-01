@@ -21,6 +21,7 @@ export const itemProfitReportsApi = {
   create: body => http.post(reports, body).then(unwrap),
   show: uuid => http.get(`${reports}/${uuid}`).then(unwrap),
   review: (uuid, body) => http.put(`${reports}/${uuid}`, body).then(unwrap),
+  rematch: (uuid, version) => http.post(`${reports}/${uuid}/rematch`, { version }).then(unwrap),
   preview: (uuid, lines, signal) => http.post(`${reports}/${uuid}/preview`, { lines }, { signal }).then(unwrap),
   action: (uuid, action, body) => http.post(`${reports}/${uuid}/${action}`, body).then(unwrap),
   upload: (uuid, file) => {

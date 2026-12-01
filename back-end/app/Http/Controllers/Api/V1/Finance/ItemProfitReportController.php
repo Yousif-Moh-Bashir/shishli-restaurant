@@ -120,6 +120,14 @@ class ItemProfitReportController extends Controller
         return ApiResponse::success($this->reports->preview($request->user(), $uuid, $data['lines']));
     }
 
+    public function rematch(Request $request, string $uuid): JsonResponse
+    {
+        $data = $request->validate(['version' => ['required', 'integer', 'min:1']]);
+        $matched = $this->reports->rematch($request->user(), $uuid, (int) $data['version']);
+
+        return ApiResponse::success([...$this->reports->detail($request->user(), $uuid), 'rematched' => $matched]);
+    }
+
     public function approve(Request $request, string $uuid): JsonResponse
     {
         $data = $request->validate(['version' => ['required', 'integer', 'min:1'], 'overlap_reason' => ['nullable', 'string', 'min:5', 'max:2000']]);

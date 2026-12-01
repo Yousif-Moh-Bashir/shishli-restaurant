@@ -160,27 +160,92 @@ class ItemProfitReports
             $report = (clone $reports)->where('uuid', $uuid);
             $report->update(['import_file_hash' => $fileHash, 'import_payload_hash' => $payloadHash, 'cashier_printed_at' => $workbook['printed_at']]);
             $id = $report->value('id');
-            $items = $this->db()->table('item_profit_items')->where('branch_id', $branch->id)->where('is_active', true)->pluck('name', 'id');
-            $aliases = $this->db()->table('item_profit_item_aliases')->where('branch_id', $branch->id)->where('is_active', true)
-                ->whereIn('item_id', $items->keys())->get(['item_id', 'name']);
-            $primary = $alternate = $normalized = [];
-            $normalize = ItemProfitCatalog::normalizeName(...);
-            foreach ($items as $item => $name) {
-                $primary[$name][$item] = $normalized[$normalize($name)][$item] = true;
-            }
-            foreach ($aliases as $alias) {
-                $alternate[$alias->name][$alias->item_id] = $normalized[$normalize($alias->name)][$alias->item_id] = true;
-            }
+            $match = $this->catalogMatcher($branch->id);
             $lines = [];
             foreach ($workbook['lines'] as $index => $line) {
-                $name = trim($line['name']);
-                $matches = $primary[$name] ?? $alternate[$name] ?? $normalized[$normalize($name)] ?? [];
-                $lines[] = ['report_id' => $id, 'position' => $index + 1, 'item_id' => count($matches) === 1 ? array_key_first($matches) : null,
+                $lines[] = ['report_id' => $id, 'position' => $index + 1, 'item_id' => $match($line['name']),
                     'extracted_name' => $line['name'], 'extracted_quantity' => $line['quantity'], 'quantity' => $line['quantity'],
                     'extracted_unit' => $line['unit'], 'created_at' => now(), 'updated_at' => now()];
             }
             $this->db()->table('item_profit_report_lines')->insert($lines);
         }, 3);
+    }
+
+    private function catalogMatcher(int $branchId): \Closure
+    {
+        $items = $this->db()->table('item_profit_items')->where('branch_id', $branchId)->where('is_active', true)->pluck('name', 'id');
+        $aliases = $this->db()->table('item_profit_item_aliases')->where('branch_id', $branchId)->where('is_active', true)
+            ->whereIn('item_id', $items->keys())->get(['item_id', 'name']);
+        $primary = $alternate = $normalized = [];
+        $normalize = ItemProfitCatalog::normalizeName(...);
+        foreach ($items as $item => $name) {
+            $primary[$name][$item] = $normalized[$normalize($name)][$item] = true;
+        }
+        foreach ($aliases as $alias) {
+            $alternate[$alias->name][$alias->item_id] = $normalized[$normalize($alias->name)][$alias->item_id] = true;
+        }
+
+        return static function (string $name) use ($primary, $alternate, $normalized, $normalize): ?int {
+            $name = trim($name);
+            $matches = $primary[$name] ?? $alternate[$name] ?? $normalized[$normalize($name)] ?? [];
+
+            return count($matches) === 1 ? array_key_first($matches) : null;
+        };
+    }
+
+    public function rematch(User $actor, string $uuid, int $version): int
+    {
+        $branchId = $this->report($actor, $uuid)->branch_id;
+
+        return $this->db()->transaction(function () use ($actor, $uuid, $version, $branchId): int {
+            $this->lockBranch($branchId);
+            $report = $this->report($actor, $uuid, true);
+            $this->draft($report, $version);
+            $unmatched = $this->db()->table('item_profit_report_lines')->where('report_id', $report->id)
+                ->whereNull('item_id')->where('excluded', false)->whereNotNull('extracted_name');
+            $pending = $unmatched->get(['id', 'extracted_name']);
+            if ($pending->isEmpty()) {
+                return 0;
+            }
+
+            $match = $this->catalogMatcher($branchId);
+            $matches = $pending->mapWithKeys(fn ($line) => [$line->id => $match($line->extracted_name)])
+                ->filter(fn (?int $itemId) => $itemId !== null);
+            if ($matches->isEmpty()) {
+                return 0;
+            }
+
+            $before = $this->lines($report);
+            $matched = 0;
+            foreach ($matches as $lineId => $itemId) {
+                $matched += (clone $unmatched)->where('id', $lineId)->update(['item_id' => $itemId, 'updated_at' => now()]);
+            }
+            if ($matched > 0) {
+                $this->change($report, []);
+                $period = ['sales_from' => $report->sales_from, 'sales_to' => $report->sales_to];
+                $this->event($report, $actor, 'review', 'إعادة مطابقة الأصناف',
+                    [...$period, 'lines' => $before], [...$period, 'lines' => $this->lines($report)]);
+            }
+
+            return $matched;
+        }, 3);
+    }
+
+    private function draftAmounts(string $table, array $itemIds, string $salesTo): array
+    {
+        if ($itemIds === []) {
+            return [];
+        }
+        $end = CarbonImmutable::parse($salesTo, config('finance.timezone'))->endOfDay()->utc()->format('Y-m-d H:i:s.u');
+        // The first recorded amount is the baseline for reports predating the item's registration.
+        $effective = $this->db()->table($table)->whereIn('item_id', $itemIds)->groupBy('item_id')->select('item_id')
+            ->selectRaw('COALESCE(MAX(CASE WHEN effective_from <= ? THEN effective_from END), MIN(effective_from)) AS selected_from', [$end]);
+
+        return $this->db()->table("$table as amounts")->joinSub($effective, 'effective', fn ($join) => $join
+            ->on('amounts.item_id', '=', 'effective.item_id')->on('amounts.effective_from', '=', 'effective.selected_from'))
+            ->select('amounts.item_id', 'amounts.amount')
+            ->selectRaw('CASE WHEN amounts.effective_from > ? THEN 1 ELSE 0 END AS is_baseline', [$end])
+            ->get()->keyBy('item_id')->all();
     }
 
     private function lines(object $report, ?array $preview = null): array
@@ -193,8 +258,9 @@ class ItemProfitReports
         ])->values()->all();
         $items = $this->db()->table('item_profit_items')->where('branch_id', $report->branch_id)
             ->whereIn('uuid', array_filter(array_column($input, 'item_uuid')))->get()->keyBy('uuid');
-        $prices = $this->db()->table('item_profit_sale_prices')->whereIn('item_id', $items->pluck('id'))->whereNull('effective_until')->pluck('amount', 'item_id');
-        $costs = $this->db()->table('item_profit_production_costs')->whereIn('item_id', $items->pluck('id'))->whereNull('effective_until')->pluck('amount', 'item_id');
+        $itemIds = $report->status === 'draft' ? $items->pluck('id')->all() : [];
+        $prices = $this->draftAmounts('item_profit_sale_prices', $itemIds, $report->sales_to);
+        $costs = $this->draftAmounts('item_profit_production_costs', $itemIds, $report->sales_to);
 
         return array_map(function (array $line) use ($report, $stored, $items, $prices, $costs, $preview): array {
             $prior = $stored[$line['position']] ?? null;
@@ -204,9 +270,14 @@ class ItemProfitReports
             abort_if($preview !== null && $item && ! $item->is_active && ! $retained && ! $line['excluded'], 422, 'الصنف معطّل.');
             $price = $retained ? $prior->sale_price_snapshot : null;
             $cost = $retained ? $prior->production_cost_snapshot : null;
+            $baseline = [];
             if ($report->status === 'draft' && $item) {
-                $price ??= $prices[$item->id] ?? null;
-                $cost ??= $costs[$item->id] ?? null;
+                $selectedPrice = $prices[$item->id] ?? null;
+                $selectedCost = $costs[$item->id] ?? null;
+                $baseline = ['uses_catalog_baseline' => ($price === null && (bool) $selectedPrice?->is_baseline)
+                    || ($cost === null && (bool) $selectedCost?->is_baseline)];
+                $price ??= $selectedPrice?->amount;
+                $cost ??= $selectedCost?->amount;
             }
             $quantity = $line['quantity'] ?? null;
             $calculated = $price !== null && $cost !== null && $quantity !== null && bccomp($quantity, '0', 4) > 0 && $item
@@ -216,7 +287,7 @@ class ItemProfitReports
                 'item_uuid' => $item?->uuid, 'name' => ($retained ? $prior->item_name_snapshot : null) ?? $item?->name,
                 'category' => ($retained ? $prior->category_snapshot : null) ?? $item?->category,
                 'sale_price' => $price, 'production_cost' => $cost, 'extracted_quantity' => $prior?->extracted_quantity,
-                'extracted_unit' => $prior?->extracted_unit ?? null, 'confidence' => $prior?->confidence, ...$calculated];
+                'extracted_unit' => $prior?->extracted_unit ?? null, 'confidence' => $prior?->confidence, ...$baseline, ...$calculated];
         }, $input);
     }
 
@@ -226,7 +297,7 @@ class ItemProfitReports
             $report = $this->report($actor, $uuid, true);
             $this->draft($report, $data['version']);
             $before = $this->lines($report);
-            $after = $this->lines($report, $data['lines']);
+            $after = $this->lines((object) [...(array) $report, 'sales_to' => $data['sales_to']], $data['lines']);
             $items = $this->db()->table('item_profit_items')->where('branch_id', $report->branch_id)->pluck('id', 'uuid');
             $query = $this->db()->table('item_profit_report_lines');
             $old = $query->where('report_id', $report->id)->get()->keyBy('position');

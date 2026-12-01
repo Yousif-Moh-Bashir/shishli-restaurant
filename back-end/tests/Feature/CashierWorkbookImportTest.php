@@ -147,6 +147,68 @@ class CashierWorkbookImportTest extends TestCase
         $this->assertSame(3, $db->table('item_profit_production_costs')->count());
     }
 
+    public function test_saved_draft_rematches_only_unlinked_rows_using_branch_catalog_and_report_date(): void
+    {
+        $branch = Branch::factory()->create();
+        $other = Branch::factory()->create();
+        $actor = User::factory()->create()->givePermissionTo('finance.access', 'finance.item_profits.catalog.manage',
+            'finance.item_profits.reports.import', 'finance.item_profits.reports.review', 'finance.item_profits.reports.approve');
+        foreach ([$branch, $other] as $assigned) {
+            DB::table('finance_branch_user')->insert(['branch_id' => $assigned->id, 'user_id' => $actor->id]);
+        }
+        $this->withToken($actor->createToken('finance', ['finance'], now()->addHour())->plainTextToken);
+        $period = ['sales_from' => '2025-01-01', 'sales_to' => '2025-01-02'];
+        $this->postJson(self::BASE.'/imports', [...$period, 'branch_uuid' => $branch->uuid, 'creation_key' => (string) Str::uuid(),
+            'file' => $this->workbook()])->assertAccepted();
+        $db = DB::connection('item_profits');
+        $report = $db->table('item_profit_reports')->first();
+        $endpoint = self::BASE.'/reports/'.$report->uuid;
+        $catalog = self::BASE.'/items';
+        $this->travelTo(now()->setDate(2024, 12, 31)->startOfDay());
+        $amounts = ['sale_price' => '10.00', 'production_cost' => '6.00', 'is_active' => true];
+        $item = $this->postJson($catalog, [...$amounts, 'branch_uuid' => $branch->uuid, 'name' => 'وجبة الدجاج'])
+            ->assertCreated()->json('data.uuid');
+        $this->postJson($catalog, [...$amounts, 'branch_uuid' => $other->uuid, 'name' => 'شيش طأووق'])->assertCreated();
+        $this->travelTo(now()->setDate(2025, 1, 3)->startOfDay());
+        $manual = $this->postJson($catalog, [...$amounts, 'branch_uuid' => $branch->uuid, 'name' => 'صنف يدوي'])
+            ->assertCreated()->json('data.uuid');
+        $review = $this->putJson($endpoint, [...$period, 'version' => 1, 'lines' => [
+            ['position' => 1, 'item_uuid' => null, 'quantity' => '1.2500', 'excluded' => false],
+            ['position' => 2, 'item_uuid' => $manual, 'quantity' => '3.5000', 'excluded' => false],
+            ['position' => 3, 'item_uuid' => null, 'quantity' => '2', 'extracted_name' => 'شيش طاووق', 'excluded' => true],
+        ]])->assertOk();
+        $version = $review->json('data.version');
+        $this->postJson($endpoint.'/rematch', ['version' => $version])->assertOk()
+            ->assertJsonPath('data.rematched', 0)->assertJsonPath('data.version', $version)->assertJsonPath('data.lines.0.item_uuid', null);
+
+        $this->putJson($catalog.'/'.$item, [...$amounts, 'name' => 'وجبة الدجاج', 'aliases' => ['شيش طاووق', 'صنف جديد'],
+            'sale_price' => '20.00', 'production_cost' => '7.00', 'version' => 1])->assertOk();
+        $matched = $this->postJson($endpoint.'/rematch', ['version' => $version])->assertOk()
+            ->assertJsonPath('data.rematched', 1)->assertJsonPath('data.lines.0.item_uuid', $item)
+            ->assertJsonPath('data.lines.0.uses_catalog_baseline', false)->assertJsonPath('data.lines.1.uses_catalog_baseline', true)
+            ->assertJsonPath('data.lines.0.profit', '5.000000')->assertJsonPath('data.lines.1.item_uuid', $manual)
+            ->assertJsonPath('data.lines.2.item_uuid', null)->assertJsonPath('data.lines.2.excluded', true)
+            ->assertJsonPath('data.totals.quantity', '4.7500')->assertJsonPath('data.totals.profit', '19.000000');
+        $newVersion = $matched->json('data.version');
+        $this->postJson($endpoint.'/rematch', ['version' => $version])->assertConflict();
+        $this->postJson($endpoint.'/rematch', ['version' => $newVersion])->assertOk()->assertJsonPath('data.rematched', 0);
+        $approved = $this->postJson($endpoint.'/approve', ['version' => $newVersion])->assertOk()->assertJsonPath('data.totals.profit', '19.000000');
+        $this->postJson($endpoint.'/rematch', ['version' => $approved->json('data.version')])->assertConflict();
+        $this->assertSame(1, $db->table('item_profit_reports')->count());
+
+        $this->travelBack();
+        $reviewer = User::factory()->create()->givePermissionTo('finance.access', 'finance.item_profits.reports.review');
+        DB::table('finance_branch_user')->insert(['branch_id' => $other->id, 'user_id' => $reviewer->id]);
+        $this->app['auth']->forgetGuards();
+        $this->withToken($reviewer->createToken('finance', ['finance'], now()->addHour())->plainTextToken)
+            ->postJson($endpoint.'/rematch', ['version' => $newVersion])->assertNotFound();
+        $this->app['auth']->forgetGuards();
+        $viewer = User::factory()->create()->givePermissionTo('finance.access', 'finance.item_profits.view');
+        DB::table('finance_branch_user')->insert(['branch_id' => $branch->id, 'user_id' => $viewer->id]);
+        $this->withToken($viewer->createToken('finance', ['finance'], now()->addHour())->plainTextToken)
+            ->postJson($endpoint.'/rematch', ['version' => $newVersion])->assertForbidden();
+    }
+
     public function test_workbook_rejects_formulas_and_altered_templates(): void
     {
         $reader = app(CashierWorkbook::class);
