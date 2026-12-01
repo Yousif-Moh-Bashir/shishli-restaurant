@@ -13,24 +13,26 @@ spec.loader.exec_module(gate)
 
 class CoverageGateTest(unittest.TestCase):
     def write_reports(self, directory, omit=None, outcome=None, too_few=None):
-        paths = []
-        for index in range(2):
+        anchored = {classname for minimums in gate.REPORTS.values() for classname in minimums}
+        for filename, minimums in gate.REPORTS.items():
             suite = ET.Element('testsuite', errors='0', failures='0', skipped='0')
-            for classname, minimum in gate.REQUIRED.items():
-                if classname == omit or (classname.endswith('CiServicesIntegrationTest')) != bool(index):
+            cases = dict(minimums)
+            if filename == 'laravel-junit.xml':
+                cases.update({name: minimum for name, minimum in gate.REQUIRED.items() if name not in anchored})
+            for classname, minimum in cases.items():
+                if classname == omit:
                     continue
                 for number in range(1 if classname == too_few else minimum):
-                    case = ET.SubElement(suite, 'testcase', {'class': classname, 'name': f'test_{number}'})
+                    case = ET.SubElement(suite, 'testcase', {'class': classname, 'name': f'{filename}_{number}'})
                     if outcome and classname.endswith('DriverAcceptanceConcurrencyTest'):
                         ET.SubElement(case, outcome)
-            path = Path(directory) / f'{index}.xml'
+            path = Path(directory) / filename
             ET.ElementTree(suite).write(path)
-            paths.append(path)
-        return paths
+        return Path(directory)
 
     def test_complete_executed_coverage_is_accepted(self):
         with tempfile.TemporaryDirectory() as directory:
-            self.assertEqual(len(gate.check(self.write_reports(directory))), len(gate.REQUIRED))
+            self.assertGreaterEqual(len(gate.check(self.write_reports(directory))), len(gate.REQUIRED))
 
     def test_missing_service_coverage_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -51,23 +53,34 @@ class CoverageGateTest(unittest.TestCase):
     def test_missing_report_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(FileNotFoundError):
-                gate.check([Path(directory) / 'missing.xml', Path(directory) / 'other.xml'])
+                gate.check(directory)
 
     def test_malformed_report_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
-            paths = self.write_reports(directory)
-            paths[0].write_text('<testsuite>')
+            path = self.write_reports(directory) / 'laravel-junit.xml'
+            path.write_text('<testsuite>')
             with self.assertRaises(ET.ParseError):
-                gate.check(paths)
+                gate.check(directory)
 
     def test_suite_error_counters_are_rejected_even_without_case_error_nodes(self):
         with tempfile.TemporaryDirectory() as directory:
-            paths = self.write_reports(directory)
-            document = ET.parse(paths[0])
+            path = self.write_reports(directory) / 'laravel-junit.xml'
+            document = ET.parse(path)
             document.getroot().set('errors', '1')
-            document.write(paths[0])
+            document.write(path)
             with self.assertRaises(ValueError):
-                gate.check(paths)
+                gate.check(directory)
+
+    def test_duplicate_test_across_jobs_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reports = self.write_reports(directory)
+            main = reports / 'laravel-junit.xml'
+            document = ET.parse(main)
+            delivery_case = ET.parse(reports / 'delivery-workflow-junit.xml').find('testcase')
+            document.getroot().append(delivery_case)
+            document.write(main)
+            with self.assertRaises(ValueError):
+                gate.check(directory)
 
 
 if __name__ == '__main__':

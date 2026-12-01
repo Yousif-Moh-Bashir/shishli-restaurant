@@ -2,6 +2,7 @@
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
+from pathlib import Path
 
 
 REQUIRED = {
@@ -13,6 +14,7 @@ REQUIRED = {
     'Tests\\Feature\\OrderAccessTest': 1,
     'Tests\\Feature\\PaymentPolicyTest': 1,
     'Tests\\Feature\\PaymentWebhookTest': 1,
+    'Tests\\Feature\\OrderCancellationTest': 1,
     'Tests\\Feature\\RolesAndPermissionsTest': 1,
     'Tests\\Feature\\AdminIntegrationSecurityTest': 1,
     'Tests\\Feature\\AuditAccessBoundaryTest': 1,
@@ -26,12 +28,39 @@ REQUIRED = {
     'Tests\\Feature\\CiServicesIntegrationTest': 5,
 }
 
+REPORTS = {
+    'laravel-junit.xml': {
+        'Tests\\Feature\\CashPaymentTest': 1,
+        'Tests\\Feature\\PaymentWebhookTest': 1,
+        'Tests\\Feature\\OrderCancellationTest': 1,
+    },
+    'services-junit.xml': {'Tests\\Feature\\CiServicesIntegrationTest': 5},
+    'finance-junit.xml': {
+        'Tests\\Feature\\FinanceApiTest': 1,
+        'Tests\\Feature\\FinanceHardeningTest': 1,
+        'Tests\\Feature\\FinanceOperationalReviewTest': 1,
+        'Tests\\Feature\\FinanceSettingsMigrationTest': 1,
+        'Tests\\Feature\\FinanceMysqlConcurrencyTest': 1,
+    },
+    'printing-junit.xml': {'Tests\\Feature\\OrderPrintingTest': 1},
+    'delivery-races-junit.xml': {
+        'Tests\\Feature\\DeliveryExceptionsMysqlConcurrencyTest': 10,
+        'Tests\\Feature\\DriverAcceptanceConcurrencyTest': 2,
+    },
+    'delivery-workflow-junit.xml': {
+        'Tests\\Feature\\DeliveryExceptionsTest': 1,
+        'Tests\\Feature\\InternalDeliveryTest': 1,
+    },
+    'delivery-sqlite-junit.xml': {'Tests\\Feature\\DeliveryExceptionsTest': 4},
+}
 
-def check(paths):
-    if len(paths) != 2:
-        raise ValueError('Expected the application and CI services JUnit reports')
+
+def check(directory):
     counts = Counter()
-    for path in paths:
+    executed = set()
+    for filename, minimums in REPORTS.items():
+        path = Path(directory) / filename
+        report_counts = Counter()
         root = ET.parse(path).getroot()
         cases = list(root.iter('testcase'))
         if not cases:
@@ -43,7 +72,18 @@ def check(paths):
             if any(case.find(tag) is not None for tag in ('failure', 'error', 'skipped')):
                 raise ValueError(f'Unsuccessful test: {case.get("name")}')
             classname = case.get('class') or case.get('classname', '').replace('.', '\\')
-            counts[classname] += 1
+            name = case.get('name')
+            if not classname or not name:
+                raise ValueError(f'Missing test identity in {path}')
+            identity = (classname, name)
+            if identity in executed:
+                raise ValueError(f'Test executed more than once: {classname}::{name}')
+            executed.add(identity)
+            report_counts[classname] += 1
+        for classname, minimum in minimums.items():
+            if report_counts[classname] < minimum:
+                raise ValueError(f'Missing coverage in {path}: {classname} ({report_counts[classname]}/{minimum})')
+        counts.update(report_counts)
     for classname, minimum in REQUIRED.items():
         if counts[classname] < minimum:
             raise ValueError(f'Missing mandatory coverage: {classname} ({counts[classname]}/{minimum})')
@@ -51,5 +91,5 @@ def check(paths):
 
 
 if __name__ == '__main__':
-    result = check(sys.argv[1:])
-    print(f'Validated {sum(result.values())} executed tests and {len(REQUIRED)} mandatory classes; no skips/errors/failures')
+    result = check(sys.argv[1])
+    print(f'Validated {sum(result.values())} unique tests across {len(REPORTS)} mandatory reports; no skips/errors/failures')

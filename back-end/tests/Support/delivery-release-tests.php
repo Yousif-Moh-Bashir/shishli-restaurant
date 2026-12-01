@@ -17,21 +17,27 @@ if (! str_starts_with((string) $pdo->query('SELECT VERSION()')->fetchColumn(), '
 }
 $pdo = null;
 chdir(dirname(__DIR__, 2));
-$commands = [
-    [PHP_BINARY, 'vendor/bin/phpunit', '--no-progress', '--fail-on-skipped',
-        'tests/Feature/DeliveryExceptionsMysqlConcurrencyTest.php', 'tests/Feature/DriverAcceptanceConcurrencyTest.php'],
-    [PHP_BINARY, 'vendor/bin/phpunit', '--no-progress', '--fail-on-skipped', '--exclude-group=delivery-sqlite', 'tests/Feature/DeliveryExceptionsTest.php',
-        'tests/Feature/InternalDeliveryTest.php', 'tests/Feature/CashPaymentTest.php',
-        'tests/Feature/PaymentWebhookTest.php', 'tests/Feature/OrderCancellationTest.php'],
+$suites = [
+    'races' => ['tests/Feature/DeliveryExceptionsMysqlConcurrencyTest.php', 'tests/Feature/DriverAcceptanceConcurrencyTest.php'],
+    'workflow' => ['--exclude-group=delivery-sqlite', 'tests/Feature/DeliveryExceptionsTest.php', 'tests/Feature/InternalDeliveryTest.php'],
+    'sqlite' => ['--group=delivery-sqlite', 'tests/Feature/DeliveryExceptionsTest.php'],
 ];
-foreach ($commands as $arguments) {
-    $process = proc_open($arguments, [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes);
+$failed = false;
+foreach ($suites as $suite => $arguments) {
+    $environment = $suite === 'sqlite'
+        ? array_replace(getenv(), ['DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => ':memory:', 'DB_URL' => ''])
+        : null;
+    $command = [PHP_BINARY, 'vendor/bin/phpunit', '--no-progress', '--fail-on-empty-test-suite', '--fail-on-skipped',
+        '--log-junit=/tmp/delivery-'.$suite.'-junit.xml', ...$arguments];
+    $started = hrtime(true);
+    file_put_contents('/tmp/delivery-suites-timing.txt', $suite.' started '.gmdate('c').PHP_EOL, FILE_APPEND);
+    $process = proc_open($command, [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, null, $environment);
     if (! is_resource($process)) {
         throw new RuntimeException('Cannot launch isolated delivery tests.');
     }
     $exit = proc_close($process);
-    if ($exit !== 0) {
-        exit($exit);
-    }
+    $elapsed = (hrtime(true) - $started) / 1e9;
+    file_put_contents('/tmp/delivery-suites-timing.txt', sprintf("%s %.3f seconds (exit %d)\n", $suite, $elapsed, $exit), FILE_APPEND);
+    $failed = $failed || $exit !== 0;
 }
-exit(0);
+exit($failed ? 1 : 0);
