@@ -164,12 +164,7 @@ class ItemProfitReports
             $aliases = $this->db()->table('item_profit_item_aliases')->where('branch_id', $branch->id)->where('is_active', true)
                 ->whereIn('item_id', $items->keys())->get(['item_id', 'name']);
             $primary = $alternate = $normalized = [];
-            $normalize = static function (string $name): string {
-                $name = \Normalizer::normalize($name, \Normalizer::FORM_KC) ?: $name;
-                $name = preg_replace('/[\x{064B}-\x{065F}\x{0670}\x{0640}]/u', '', $name);
-
-                return mb_strtolower(trim(preg_replace('/\s+/u', ' ', strtr($name, ['أ' => 'ا', 'إ' => 'ا', 'آ' => 'ا', 'ٱ' => 'ا', 'ى' => 'ي']))));
-            };
+            $normalize = ItemProfitCatalog::normalizeName(...);
             foreach ($items as $item => $name) {
                 $primary[$name][$item] = $normalized[$normalize($name)][$item] = true;
             }

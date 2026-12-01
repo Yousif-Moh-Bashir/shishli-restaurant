@@ -112,6 +112,41 @@ class CashierWorkbookImportTest extends TestCase
         $this->postJson($endpoint.'/approve', ['version' => $version])->assertConflict();
     }
 
+    public function test_catalog_names_match_without_required_aliases_and_are_unique_within_a_branch(): void
+    {
+        $branch = Branch::factory()->create();
+        $other = Branch::factory()->create();
+        $actor = User::factory()->create()->givePermissionTo(
+            'finance.access', 'finance.item_profits.catalog.manage', 'finance.item_profits.reports.import',
+        );
+        foreach ([$branch, $other] as $assigned) {
+            DB::table('finance_branch_user')->insert(['branch_id' => $assigned->id, 'user_id' => $actor->id]);
+        }
+        $this->withToken($actor->createToken('finance', ['finance'], now()->addHour())->plainTextToken);
+        $endpoint = self::BASE.'/items';
+        $item = ['branch_uuid' => $branch->uuid, 'name' => 'شيش طاووق', 'sale_price' => '10.00', 'production_cost' => '6.00', 'is_active' => true];
+        $primary = $this->postJson($endpoint, $item)->assertCreated()->assertJsonPath('data.aliases', [])->json('data.uuid');
+        $aliasItem = $this->postJson($endpoint, [...$item, 'name' => 'صنف آخر', 'aliases' => ['صنف آخر', 'صنف جديد', 'صِنف   جديد']])
+            ->assertCreated()->assertJsonPath('data.aliases', ['صنف جديد'])->json('data.uuid');
+
+        $this->postJson($endpoint, [...$item, 'name' => 'شيش طأووق'])->assertUnprocessable()->assertJsonValidationErrors('aliases');
+        $this->postJson($endpoint, [...$item, 'name' => 'صنف ثالث', 'aliases' => ['صِنف جديد']])
+            ->assertUnprocessable()->assertJsonValidationErrors('aliases');
+        $this->postJson($endpoint, [...$item, 'branch_uuid' => $other->uuid, 'name' => 'شيش طأووق'])->assertCreated();
+
+        unset($item['branch_uuid']);
+        $this->putJson($endpoint.'/'.$aliasItem, [...$item, 'name' => 'صنف آخر', 'version' => 1])
+            ->assertOk()->assertJsonPath('data.aliases', ['صنف جديد']);
+
+        $this->postJson(self::BASE.'/imports', ['branch_uuid' => $branch->uuid, 'creation_key' => (string) Str::uuid(),
+            'sales_from' => '2025-01-01', 'sales_to' => '2025-01-02', 'file' => $this->workbook()])->assertAccepted();
+        $db = DB::connection('item_profits');
+        $this->assertEquals([$primary, $aliasItem], $db->table('item_profit_report_lines as lines')
+            ->join('item_profit_items as items', 'items.id', '=', 'lines.item_id')->orderBy('lines.position')->pluck('items.uuid')->all());
+        $this->assertSame(3, $db->table('item_profit_sale_prices')->count());
+        $this->assertSame(3, $db->table('item_profit_production_costs')->count());
+    }
+
     public function test_workbook_rejects_formulas_and_altered_templates(): void
     {
         $reader = app(CashierWorkbook::class);
