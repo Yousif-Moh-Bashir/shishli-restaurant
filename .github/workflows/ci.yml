@@ -49,6 +49,8 @@ jobs:
       REDIS_PASSWORD: ''
       CI_SERVICES_INTEGRATION: '1'
       INVENTORY_MYSQL_CONCURRENCY: '1'
+      # Coupon checkout and order placement still require real MySQL in this job.
+      DRIVER_MYSQL_CONCURRENCY: '1'
       SEO_PRERENDER: 'false'
       FINANCE_TEST_FILTER: 'Finance(?:Api|Hardening|OperationalReview|SettingsMigration|MysqlConcurrency)Test::'
       PRINTING_TEST_FILTER: 'OrderPrintingTest::test_mysql_concurrent_capture_and_claim_use_real_independent_connections$'
