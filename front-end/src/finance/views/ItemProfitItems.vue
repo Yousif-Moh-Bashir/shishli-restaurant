@@ -10,6 +10,7 @@ import Pagination from '../components/Pagination.vue'
 import ItemProfitCategorySelect from '../components/ItemProfitCategorySelect.vue'
 import FinanceFilters from '../components/FinanceFilters.vue'
 import ItemProfitNavigation from '../components/ItemProfitNavigation.vue'
+import { normalizeArabic } from '../ocr/matching'
 
 const session = useFinanceSession()
 const canEdit = computed(() => session.can('item_profits.catalog.manage'))
@@ -52,7 +53,17 @@ async function save() {
   editError.value = ''
   errors.value = {}
   const { branch_uuid, ...values } = form
-  const body = { ...values, aliases: values.aliases.split(/\r?\n/).map(name => name.trim()).filter(Boolean),
+  const entered = [...new Set(values.aliases.split(/\r?\n/).map(name => name.trim()).filter(Boolean))]
+  const retained = entered.filter(name => selected.value?.aliases.includes(name))
+  const keys = new Set([values.name, ...retained].map(normalizeArabic))
+  const aliases = entered.filter(name => {
+    if (retained.includes(name)) return true
+    const key = normalizeArabic(name)
+    if (keys.has(key)) return false
+    keys.add(key)
+    return true
+  })
+  const body = { ...values, aliases,
     ...(selected.value ? { version: selected.value.version } : { branch_uuid }) }
   try {
     await itemProfitsApi.save(body, selected.value?.uuid)
@@ -110,7 +121,7 @@ onMounted(load)
     <div v-if="loading" class="loading" role="status">جارٍ تحميل الأصناف…</div>
     <div v-else-if="!rows.length && !error" class="empty">{{ session.branches.length ? 'لا توجد أصناف مطابقة.' : 'لا توجد فروع مصرح بها لهذا الحساب.' }}</div>
     <div v-else-if="rows.length" class="table-wrap finance-responsive-wrap">
-      <table class="finance-responsive-table" aria-label="أصناف الأرباح">
+      <table class="finance-responsive-table item-profit-table" aria-label="أصناف الأرباح">
         <thead><tr><th>الصنف</th><th>سعر البيع</th><th>تكلفة الإنتاج</th><th>ربح الصنف</th><th>الهامش</th><th>الحالة</th><th>آخر تعديل</th><th>الإجراءات</th></tr></thead>
         <tbody>
           <tr v-for="row in rows" :key="row.uuid">
@@ -140,7 +151,10 @@ onMounted(load)
           <label>تكلفة الإنتاج (ر.س)<input :value="form.production_cost" dir="ltr" inputmode="decimal" required @input="form.production_cost = normalizeAmountInput($event)"></label>
           <label>حالة الصنف<select v-model="form.is_active"><option :value="true">نشط</option><option :value="false">غير نشط</option></select></label>
         </div>
-        <label>أسماء الكاشير، اسم واحد في كل سطر<textarea v-model="form.aliases" rows="3" /></label>
+        <label>أسماء الكاشير، اسم واحد في كل سطر (اختياري)
+          <textarea v-model="form.aliases" rows="2" />
+          <small>يُستخدم الاسم الأساسي تلقائيًا في المطابقة.</small>
+        </label>
         <label v-if="selected">سبب التعديل<textarea v-model.trim="form.reason" maxlength="500" rows="2" /></label>
       </div>
       <div class="modal-actions"><button type="button" :disabled="busy" @click="editor = false">رجوع</button><button class="primary" :disabled="busy">حفظ الصنف</button></div>

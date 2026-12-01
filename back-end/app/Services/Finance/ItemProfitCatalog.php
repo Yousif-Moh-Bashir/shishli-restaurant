@@ -104,6 +104,7 @@ class ItemProfitCatalog
                 $item = $uuid ? $this->find($actor, $uuid)->lockForUpdate()->firstOrFail() : null;
                 abort_if($item && $item->version !== (int) $data['version'], 409, 'تغيّر الصنف. أعد تحميل القائمة.');
                 $branchId = $item->branch_id ?? $this->access->branch($actor, $data['branch_uuid'])->id;
+                $db->table('item_profit_report_locks')->upsert([['branch_id' => $branchId]], ['branch_id'], ['branch_id']);
                 $time = now('UTC')->format('Y-m-d H:i:s.u');
                 $category = array_key_exists('category', $data) ? ($data['category'] ?? '') : ($item->category ?? '');
                 if ($category !== '' && $category !== ($item->category ?? '')
@@ -121,11 +122,11 @@ class ItemProfitCatalog
                 if ($item) {
                     $db->table('item_profit_items')->where('id', $id)->update($values);
                 }
-                $this->saveAliases($id, $branchId, $data['name'], $data['aliases']);
+                $aliases = $this->saveAliases($id, $branchId, $data['name'], $data['aliases'] ?? null, $item?->name);
                 foreach (self::AMOUNTS as $field => $table) {
                     $amount = Money::decimal(Money::cents($data[$field]));
                     $current = $db->table($table)->where('item_id', $id)->whereNull('effective_until')->first();
-                    if ($current?->amount !== $amount) {
+                    if (! $current || Money::cents($current->amount) !== Money::cents($amount)) {
                         if ($current) {
                             abort_unless($time > $current->effective_from, 409, 'أعد المحاولة لتسجيل وقت سريان أحدث.');
                             $db->table($table)->where('id', $current->id)->update(['effective_until' => $time]);
@@ -136,7 +137,7 @@ class ItemProfitCatalog
                     $values[$field] = $amount;
                 }
 
-                return $this->present((object) [...$values, 'uuid' => $uuid], $data['aliases']);
+                return $this->present((object) [...$values, 'uuid' => $uuid], $aliases);
             }, 3);
         } catch (UniqueConstraintViolationException) {
             throw ValidationException::withMessages(['aliases' => 'اسم الصنف أو أحد أسمائه البديلة مسجل في الفرع.']);
@@ -149,23 +150,65 @@ class ItemProfitCatalog
             ->whereIn('branch_id', $this->access->branches($actor)->pluck('id'));
     }
 
-    private function saveAliases(int $itemId, int $branchId, string $name, array $aliases): void
+    public static function normalizeName(string $name): string
     {
-        $query = $this->db()->table('item_profit_item_aliases');
-        $query->where('item_id', $itemId)->update(['is_active' => false]);
-        $keys = [];
-        foreach ([$name, ...$aliases] as $index => $alias) {
-            $normalized = mb_strtolower(preg_replace('/\s+/u', ' ', trim(Normalizer::normalize($alias, Normalizer::FORM_KC) ?: $alias)));
-            $key = hash('sha256', $normalized);
-            if (isset($keys[$key])) {
-                throw ValidationException::withMessages(['aliases' => 'توجد أسماء متكررة داخل الصنف.']);
+        $name = Normalizer::normalize($name, Normalizer::FORM_KC) ?: $name;
+        $name = preg_replace('/[\x{064B}-\x{065F}\x{0670}\x{0640}]/u', '', $name);
+
+        return mb_strtolower(trim(preg_replace('/\s+/u', ' ', strtr($name, ['أ' => 'ا', 'إ' => 'ا', 'آ' => 'ا', 'ٱ' => 'ا', 'ى' => 'ي']))));
+    }
+
+    private function saveAliases(int $itemId, int $branchId, string $name, ?array $aliases, ?string $previousName): array
+    {
+        $db = $this->db();
+        $query = $db->table('item_profit_item_aliases')->where('item_id', $itemId);
+        $previous = (clone $query)->where('is_active', true)->where('is_primary', false)->orderBy('id')->pluck('name')->all();
+        if ($aliases === null && $name === $previousName) {
+            return $previous;
+        }
+
+        $aliases ??= $previous;
+        $names = [$name];
+        // Previously saved spellings take precedence because imports try exact matches first.
+        $retained = array_intersect($aliases, $previous);
+        $keys = array_fill_keys(array_map(self::normalizeName(...), [$name, ...$retained]), true);
+        foreach ($aliases as $alias) {
+            $key = self::normalizeName($alias);
+            if (! isset($keys[$key]) || (in_array($alias, $retained, true) && ! in_array($alias, $names, true))) {
+                $names[] = $alias;
             }
             $keys[$key] = true;
-            $this->db()->table('item_profit_item_aliases')->updateOrInsert(
+        }
+
+        $previousKeys = array_map(self::normalizeName(...), $previousName === null ? [] : [$previousName, ...$previous]);
+        $newKeys = array_diff_key($keys, array_fill_keys($previousKeys, true));
+        if ($newKeys !== []) {
+            $otherItems = $db->table('item_profit_items')->where('branch_id', $branchId)->where('id', '<>', $itemId)->select('name');
+            $otherAliases = $db->table('item_profit_item_aliases')->where('branch_id', $branchId)
+                ->where('item_id', '<>', $itemId)->where('is_active', true)->select('name');
+            foreach ($otherItems->unionAll($otherAliases)->cursor() as $other) {
+                if (isset($newKeys[self::normalizeName($other->name)])) {
+                    throw ValidationException::withMessages(['aliases' => 'اسم الصنف أو أحد أسمائه البديلة مسجل في الفرع.']);
+                }
+            }
+        }
+
+        $query->update(['is_active' => false]);
+        $saved = [];
+        foreach ($names as $index => $alias) {
+            $normalized = mb_strtolower(preg_replace('/\s+/u', ' ', trim(Normalizer::normalize($alias, Normalizer::FORM_KC) ?: $alias)));
+            $key = hash('sha256', $normalized);
+            if (isset($saved[$key])) {
+                continue;
+            }
+            $saved[$key] = $alias;
+            $db->table('item_profit_item_aliases')->updateOrInsert(
                 ['item_id' => $itemId, 'branch_id' => $branchId, 'match_key' => $key],
                 ['name' => $alias, 'is_primary' => $index === 0, 'is_active' => true],
             );
         }
+
+        return array_slice(array_values($saved), 1);
     }
 
     private function present(object $item, array $aliases): array

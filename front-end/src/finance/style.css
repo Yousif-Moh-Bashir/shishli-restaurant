@@ -550,3 +550,17 @@ nav a.router-link-exact-active .icon{color:#e7bc77}
   .finance-settings-page .finance-responsive-table td:first-child .finance-cell-value strong{font-size:15px}
   .finance-settings-page .finance-responsive-table .finance-cell-actions button{min-width:100px;justify-content:center}
 }
+.finance-shell .item-profit-table td, .finance-shell .item-profit-table th { padding: .55rem .75rem; }
+.item-profit-table td:first-child a { color: var(--primary); font-weight: 700; text-decoration: underline; text-underline-offset: .16em; }
+@media (max-width: 1024px) {
+  .finance-shell .item-profit-table tbody { gap: .5rem; }
+  .finance-shell .item-profit-table tbody tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem .65rem; padding: .55rem;
+  }
+  .finance-shell .item-profit-table td { display: block; border: 0; padding: .2rem .3rem; }
+  .finance-shell .item-profit-table tr > :first-child { grid-column: 1 / -1; margin: 0; }
+  .finance-shell .item-profit-table td:has(.actions) { grid-column: 1 / -1; }
+  .finance-shell .item-profit-table td > .finance-cell-label { display: block; }
+  .finance-shell .item-profit-table td .finance-cell-value { line-height: 1.35; }
+  .finance-shell .item-profit-table td .actions button { min-height: 44px; }
+}

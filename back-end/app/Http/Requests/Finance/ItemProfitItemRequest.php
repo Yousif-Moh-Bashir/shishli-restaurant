@@ -19,7 +19,7 @@ class ItemProfitItemRequest extends FinanceRequest
             'branch_uuid' => [$editing ? 'prohibited' : 'required', 'uuid'],
             'name' => ['required', 'string', 'max:160'],
             'category' => ['nullable', 'string', 'max:150'],
-            'aliases' => ['present', 'array', 'list', 'max:30'],
+            'aliases' => ['sometimes', 'array', 'list', 'max:30'],
             'aliases.*' => ['required', 'string', 'max:160'],
             'sale_price' => ['required', Money::RULE],
             'production_cost' => ['required', Money::RULE],

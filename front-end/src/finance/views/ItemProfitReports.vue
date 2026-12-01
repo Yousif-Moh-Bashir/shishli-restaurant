@@ -21,7 +21,7 @@ const error = ref(''), errors = ref({}), notice = ref('')
 const filters = reactive({ branch_uuid: '', status: '', from: '', to: '', q: '' })
 const form = reactive({ branch_uuid: session.branches[0]?.uuid || '', source: 'الكاشير', external_reference: '', sales_from: today(), sales_to: today() })
 const lines = ref([]), images = ref([]), files = ref([]), priced = ref(null), search = ref(''), items = ref([])
-const newItem = ref(null), action = ref(null)
+const newItem = ref(null), action = ref(null), aliasEditor = ref(null)
 const showOcr = ref(false)
 const ItemProfitOcr = defineAsyncComponent(() => import('../components/ItemProfitOcr.vue'))
 const history = ref(null)
@@ -43,6 +43,7 @@ const baseline = ref('')
 const dirty = computed(() => editable.value && baseline.value !== JSON.stringify(payload.value))
 const totals = computed(() => priced.value?.totals ?? report.value?.totals)
 const lineValues = computed(() => new Map((priced.value?.lines ?? report.value?.lines ?? []).map(line => [line.position, line])))
+const unmatchedCount = computed(() => lines.value.filter(line => !line.excluded && !line.item_uuid).length)
 const priceFields = { sale_price: 'السعر', production_cost: 'تكلفة الإنتاج', sales: 'المبيعات', cost: 'التكلفة', profit: 'الربح' }
 let timer, request, searchTimer, searchSequence = 0, disposed = false
 
@@ -143,38 +144,49 @@ function applyOcr(rows) {
   }
 }
 
-async function saveAlias(line) {
-  const item = items.value.find(item => item.uuid === line.item_uuid)
-  if (!item || !editable.value || !session.can('item_profits.catalog.manage')) return
-  const alias = window.prompt(`أكد الاسم البديل للصنف «${item.name}» كما يظهر في الكاشير`, line.extracted_name)?.trim()
-  if (!alias) return
-  const normalized = normalizeArabic(alias)
-  const usesAlias = candidate => [candidate.name, ...candidate.aliases].some(name => normalizeArabic(name) === normalized)
-  if (usesAlias(item)) return
+function openAlias(line) {
+  error.value = ''; errors.value = {}
+  aliasEditor.value = { line, name: line.extracted_name.trim().slice(0, 160) }
+}
+
+async function saveAlias() {
+  const { line, name: alias } = aliasEditor.value
+  if (!alias || !editable.value || !session.can('item_profits.catalog.manage')) return
   await save(async () => {
-    let result, page = 1
-    do {
-      result = await itemProfitsApi.list({ branch_uuid: report.value.branch_uuid, page: page++ })
-      if (result.data.some(candidate => candidate.uuid !== item.uuid && usesAlias(candidate))) {
-        error.value = 'الاسم البديل يتعارض مع اسم صنف آخر في هذا الفرع.'
-        return
-      }
-    } while (page <= result.last_page)
+    let item = items.value.find(item => item.uuid === line.item_uuid)
+    if (!item && line.name) {
+      const result = await itemProfitsApi.list({ branch_uuid: report.value.branch_uuid, q: line.name, status: 'active' })
+      item = result.data.find(item => item.uuid === line.item_uuid)
+    }
+    if (!item) {
+      error.value = 'تعذّر تحميل الصنف المطابق. ابحث عنه ثم أعد المحاولة.'
+      return
+    }
+    if ([item.name, ...item.aliases].some(name => normalizeArabic(name) === normalizeArabic(alias))) {
+      aliasEditor.value = null
+      notice.value = 'هذا الاسم مستخدم بالفعل في مطابقة الصنف.'
+      return
+    }
     const { name, category, aliases, sale_price, production_cost, is_active, version } = item
     const updated = await itemProfitsApi.save({ name, category, aliases: [...aliases, alias], sale_price, production_cost, is_active, version }, item.uuid)
     items.value = items.value.map(item => item.uuid === updated.uuid ? updated : item)
+    aliasEditor.value = null
     notice.value = 'حُفظ الاسم البديل.'
   })
 }
 
 function openItem(row) {
-  newItem.value = { row, name: row?.extracted_name || search.value, category: '', sale_price: '', production_cost: '' }
+  error.value = ''; errors.value = {}
+  const cashierName = row?.extracted_name?.trim() || ''
+  newItem.value = { row, name: (cashierName || search.value).slice(0, 160),
+    alias: cashierName.length <= 160 ? cashierName : '', category: '', sale_price: '', production_cost: '' }
 }
 
 async function saveItem() {
   await save(async () => {
-    const { row, ...data } = newItem.value
-    const item = await itemProfitsApi.save({ ...data, branch_uuid: report.value.branch_uuid, aliases: [], is_active: true })
+    const { row, alias, ...data } = newItem.value
+    const aliases = alias && normalizeArabic(alias) !== normalizeArabic(data.name) ? [alias] : []
+    const item = await itemProfitsApi.save({ ...data, branch_uuid: report.value.branch_uuid, aliases, is_active: true })
     items.value.unshift(item)
     const line = row ?? addLine()
     line.item_uuid = item.uuid
@@ -241,8 +253,8 @@ onUnmounted(() => {
     <RouterLink v-if="!isList" class="item-profit-action" to="/item-profits/reports"><FinanceIcon name="history" />التقارير المحفوظة</RouterLink>
   </div>
   <ItemProfitNavigation />
-  <p v-if="error && !action && !newItem" class="notice danger" role="alert">{{ error }}</p>
-  <FieldErrors v-if="!action && !newItem" :errors="errors" />
+  <p v-if="error && !action && !newItem && !aliasEditor" class="notice danger" role="alert">{{ error }}</p>
+  <FieldErrors v-if="!action && !newItem && !aliasEditor" :errors="errors" />
   <p v-if="notice" class="notice success" role="status">{{ notice }}</p>
   <p v-if="loading" role="status">جارٍ التحميل…</p>
   <template v-if="isList">
@@ -253,7 +265,7 @@ onUnmounted(() => {
       <label>رقم التقرير أو المصدر<input v-model.trim="filters.q" maxlength="160"></label>
     </FinanceFilters>
     <p v-if="!loading && !rows.length" class="empty">لا توجد تقارير مطابقة.</p>
-    <div v-else class="table-wrap finance-responsive-wrap"><table class="finance-responsive-table" aria-label="تقارير الأصناف">
+    <div v-else class="table-wrap finance-responsive-wrap"><table class="finance-responsive-table item-profit-table" aria-label="تقارير الأصناف">
       <thead><tr><th>التاريخ والفرع</th><th>الحالة</th><th>الأصناف</th><th v-for="(label, key) in fields" :key="key">{{ label }}</th><th>المعتمِد</th></tr></thead>
       <tbody><tr v-for="row in rows" :key="row.uuid">
         <td><span class="finance-cell-label">التاريخ والفرع</span><div class="finance-cell-value"><RouterLink :to="`/item-profits/reports/${row.uuid}`"><bdi>{{ row.sales_from }}<template v-if="row.sales_to !== row.sales_from"> – {{ row.sales_to }}</template></bdi></RouterLink><small>{{ row.branch }} · {{ row.external_reference || (row.source === 'cashier-xlsx' ? 'ملف الكاشير XLSX' : row.source) }}</small></div></td>
@@ -305,10 +317,11 @@ onUnmounted(() => {
         </div>
         <button v-if="editable && images.length && !showOcr" type="button" @click="showOcr = true">قراءة صور الكاشير تلقائيًا</button>
         <ItemProfitOcr v-if="editable && showOcr" :key="report.uuid" :photos="images" :branch="report.branch_uuid" :apply="applyOcr" />
+        <div class="review-workspace">
         <div v-if="report.lines" class="table-wrap cashier-line-table" tabindex="0" role="region" aria-label="مراجعة أسطر التقرير">
           <table aria-label="أسطر مراجعة التقرير">
           <thead><tr><th>اسم الصنف</th><th>الكمية</th><th>السعر</th><th>تكلفة الإنتاج</th><th>المبيعات</th><th>التكلفة</th><th>الربح</th><th>الحالة</th></tr></thead>
-          <tbody><tr v-for="line in lines" :key="line.position">
+          <tbody><tr v-for="line in lines" :key="line.position" :class="{ 'unmatched-line': !line.item_uuid && !line.excluded }">
             <td>
               <span class="finance-cell-label">الصنف</span><div class="finance-cell-value line-controls">
               <template v-if="editable">
@@ -320,9 +333,10 @@ onUnmounted(() => {
                   <option v-if="line.item_uuid && !items.some(item => item.uuid === line.item_uuid)" :value="line.item_uuid">{{ line.name }}</option>
                   <option v-for="item in items" :key="item.uuid" :value="item.uuid">{{ item.name }}</option>
                 </select>
-                <button v-if="!line.item_uuid && session.can('item_profits.catalog.manage')" type="button" @click="openItem(line)">تعريف الصنف</button>
-                <button v-if="line.extracted_name && items.some(item => item.uuid === line.item_uuid) && session.can('item_profits.catalog.manage')"
-                  type="button" :disabled="busy" @click="saveAlias(line)">حفظ اسم بديل</button>
+                <div v-if="session.can('item_profits.catalog.manage')" class="actions">
+                  <button v-if="!line.item_uuid" type="button" :disabled="busy" @click="openItem(line)">تعريف الصنف</button>
+                  <button v-else-if="line.extracted_name" type="button" :disabled="busy" @click="openAlias(line)">حفظ اسم بديل</button>
+                </div>
               </template>
               <template v-else>{{ line.name || line.extracted_name || '—' }}</template>
               </div>
@@ -331,16 +345,23 @@ onUnmounted(() => {
               <small v-if="line.extracted_unit">الوحدة <bdi>{{ line.extracted_unit }}</bdi></small>
             </div></td>
             <td v-for="(label, key) in priceFields" :key="key" :class="{ negative: Number(lineValues.get(line.position)?.[key]) < 0 }"><span class="finance-cell-label">{{ label }}</span><bdi class="finance-cell-value">{{ display(lineValues.get(line.position)?.[key], key) }}</bdi></td>
-            <td><span class="finance-cell-label">الحالة</span><div class="finance-cell-value"><label v-if="editable" class="check"><input v-model="line.excluded" type="checkbox"> مستبعد</label><template v-else>{{ line.excluded ? 'مستبعد' : 'مشمول' }}</template></div></td>
+            <td>
+              <span class="badge" :class="line.excluded ? 'excluded-line' : line.item_uuid ? 'approved' : 'draft'">{{ line.excluded ? 'مستبعد' : line.item_uuid ? 'مطابق' : 'غير معرّف' }}</span>
+              <label v-if="editable" class="check"><input v-model="line.excluded" type="checkbox"> استبعاد</label>
+            </td>
           </tr></tbody>
         </table></div>
-        <dl v-if="totals" class="report-totals"><div v-for="(label, key) in fields" :key="key"><dt>{{ label }}</dt><dd :class="{ negative: Number(totals[key]) < 0 }"><bdi>{{ display(totals[key], key) }}</bdi></dd></div></dl>
-        <p v-if="editable && totals && !totals.complete" class="muted">الإجماليات جزئية حتى اكتمال مطابقة الأسطر والكميات.</p>
-        <div class="actions">
+        <div class="review-summary">
+          <dl v-if="totals" class="report-totals"><div v-for="(label, key) in fields" :key="key"><dt>{{ label }}</dt><dd :class="{ negative: Number(totals[key]) < 0 }"><bdi>{{ display(totals[key], key) }}</bdi></dd></div></dl>
+          <p v-if="unmatchedCount" class="review-feedback" role="status">أصناف غير معرّفة <bdi>{{ display(unmatchedCount, 'count') }}</bdi></p>
+          <p v-else-if="editable && totals && !totals.complete" class="review-feedback">الإجماليات جزئية. راجع الكميات والأسطر المشمولة.</p>
+          <div class="actions">
           <button v-if="editable" class="primary" type="button" :disabled="busy || !dirty" @click="saveReview"><FinanceIcon name="badge-check" />حفظ المراجعة</button>
           <button v-if="report.status === 'draft' && can('approve')" type="button" :disabled="busy || dirty || !report.totals?.complete" @click="openAction('approve')"><FinanceIcon name="badge-check" />اعتماد التقرير</button>
           <button v-if="report.status === 'approved' && can('correct')" type="button" :disabled="busy" @click="openAction('correct')"><FinanceIcon name="pencil" />إنشاء نسخة تصحيح</button>
           <button v-if="['draft', 'approved'].includes(report.status) && can('correct')" type="button" :disabled="busy" @click="openAction('cancel')"><FinanceIcon name="x" />إلغاء التقرير</button>
+          </div>
+        </div>
         </div>
         <p v-if="report.replaces"><RouterLink :to="`/item-profits/reports/${report.replaces}`">النسخة السابقة</RouterLink></p>
         <p v-for="revision in report.revisions" :key="revision.uuid"><RouterLink :to="`/item-profits/reports/${revision.uuid}`">نسخة تصحيح · {{ statusNames[revision.status] }}</RouterLink></p>
@@ -354,10 +375,18 @@ onUnmounted(() => {
     <form @submit.prevent="saveItem"><div class="modal-body">
       <p v-if="error" role="alert">{{ error }}</p><FieldErrors :errors="errors" />
       <label>الاسم<input v-model.trim="newItem.name" required maxlength="160"></label>
+      <label>اسم الكاشير (اختياري)<input v-model.trim="newItem.alias" maxlength="160"></label>
       <label>التصنيف<ItemProfitCategorySelect v-model="newItem.category" :branch="report.branch_uuid" :disabled="busy" /></label>
       <label>السعر<input :value="newItem.sale_price" inputmode="decimal" required @input="newItem.sale_price = normalizeAmountInput($event)"></label>
       <label>التكلفة<input :value="newItem.production_cost" inputmode="decimal" required @input="newItem.production_cost = normalizeAmountInput($event)"></label>
     </div><div class="modal-actions"><button class="primary" :disabled="busy">حفظ وربط الصنف</button></div></form>
+  </FinanceModal>
+  <FinanceModal v-if="aliasEditor" title="حفظ اسم بديل" :busy="busy" @close="aliasEditor = null">
+    <form @submit.prevent="saveAlias"><div class="modal-body">
+      <p v-if="error" class="notice danger" role="alert">{{ error }}</p><FieldErrors :errors="errors" />
+      <p>الصنف المطابق <strong>{{ aliasEditor.line.name }}</strong></p>
+      <label>اسم الكاشير<input v-model.trim="aliasEditor.name" required maxlength="160"></label>
+    </div><div class="modal-actions"><button class="primary" :disabled="busy">حفظ الاسم البديل</button></div></form>
   </FinanceModal>
   <FinanceModal v-if="action" :title="eventNames[action.kind]" :busy="busy" @close="action = null">
     <form @submit.prevent="applyAction"><div class="modal-body">
@@ -380,25 +409,37 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.cashier-line-table { overflow-x: auto; }
+.report-layout { display: grid; grid-template-columns: minmax(13rem, 1fr) minmax(0, 3fr); gap: .75rem; align-items: start; }
 .report-layout.workbook-report { grid-template-columns: minmax(0, 1fr); }
-.cashier-line-table td, .cashier-line-table th { padding: .45rem .55rem; }
-.cashier-line-table td:nth-child(2) input { width: 6rem; }
-.cashier-line-table .line-controls { min-width: 10rem; gap: .25rem; }
-.cashier-line-table .finance-cell-label { display: none; }
-</style>
-
-<style scoped>
-.report-layout { display: grid; grid-template-columns: minmax(15rem, 1fr) minmax(0, 2.2fr); gap: 1rem; align-items: start; }
-.report-panel { padding: 1rem; min-width: 0; }
+.report-panel { padding: .85rem; min-width: 0; }
 .report-panel figure { margin: .6rem 0; }
 .report-panel img { display: block; max-width: 100%; max-height: 30rem; object-fit: contain; }
 .report-submit { margin-block-start: .75rem; }
-.report-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: .5rem; }
-.report-totals > div { background: #f8f0e8; border-radius: 8px; padding: .65rem; min-width: 0; }
+.review-workspace { margin-block: .75rem; border: 1px solid var(--line); border-radius: 10px; }
+.cashier-line-table { max-block-size: min(52dvh, 36rem); overflow: auto; }
+.cashier-line-table th { position: sticky; inset-block-start: 0; z-index: 1; box-shadow: 0 1px var(--line); }
+.cashier-line-table td, .cashier-line-table th { padding: .4rem .55rem; }
+.cashier-line-table td { vertical-align: top; }
+.cashier-line-table td:first-child { min-inline-size: 12rem; }
+.cashier-line-table td:nth-child(2) input { inline-size: 5.5rem; }
+.cashier-line-table .finance-cell-label { display: none; }
+.cashier-line-table .check { margin-block: .3rem 0; }
+.cashier-line-table .unmatched-line td { background: #fff9ed; }
+.excluded-line { color: var(--muted); background: #f3efeb; }
+.line-controls { display: grid; gap: .25rem; white-space: normal; overflow-wrap: anywhere; }
+.line-controls input, .line-controls select, .cashier-line-table td:nth-child(2) input {
+  min-height: 34px; padding: .3rem .45rem; font-size: 13px;
+}
+.review-summary { display: grid; gap: .4rem; padding: .55rem; border-block-start: 1px solid var(--line); }
+.review-feedback { color: var(--primary); font-size: 12px; }
+.report-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.25rem, 1fr)); gap: .35rem; margin: 0; font-size: 12px; }
+.report-totals > div { background: #f8f0e8; border-radius: 6px; padding: .3rem .45rem; min-width: 0; overflow-wrap: anywhere; }
 .report-totals dd { margin: 0; font-weight: 700; }
-.report-panel table input, .report-panel table select { min-width: 6rem; }
-.report-panel table input[type=checkbox] { min-width: 0; width: auto; }
-.line-controls { display: grid; gap: .35rem; }
 @media (max-width: 760px) { .report-layout { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) {
+  .report-panel { padding: .65rem; }
+  .cashier-line-table td:first-child { min-inline-size: 10rem; }
+  .line-controls input, .line-controls select, .cashier-line-table td:nth-child(2) input { min-height: 44px; }
+  .line-controls button, .review-summary button { min-height: 44px; }
+}
 </style>
