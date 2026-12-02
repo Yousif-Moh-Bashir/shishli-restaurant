@@ -221,7 +221,7 @@ final class CashierWorkbook
 
         [$whole, $fraction] = array_pad(explode('.', $parts[2]), 2, '');
         $digits = ltrim($whole.$fraction, '0');
-        if ($parts[1] === '-' || $digits === '') {
+        if ($parts[1] === '-') {
             $invalid('quantity', $raw, 'يجب أن تكون الكمية أكبر من صفر.');
         }
 
@@ -230,6 +230,12 @@ final class CashierWorkbook
             if (strlen(ltrim($parts[3], '+-0')) > 8) {
                 $invalid('quantity', $raw, 'الأس خارج نطاق الكمية المسموح به.');
             }
+        }
+        if ($digits === '') {
+            return '0.0000';
+        }
+
+        if (isset($parts[3])) {
             $point = strlen($digits) - strlen($fraction) + (int) $parts[3];
             $digits = rtrim($digits, '0');
             if ($point > 10 || strlen($digits) - $point > 4) {

@@ -213,6 +213,7 @@ class CashierWorkbookImportTest extends TestCase
     {
         $reader = app(CashierWorkbook::class);
         foreach ([
+            '0' => '0.0000',
             '.5' => '0.5000', '1.' => '1.0000', '1.25E+02' => '125.0000',
             '12.5000e-3' => '0.0125', '٠٫٠٠٠٠١e١' => '0.0001', '9.999999999e9' => '9999999999.0000',
         ] as $value => $expected) {
@@ -221,11 +222,46 @@ class CashierWorkbookImportTest extends TestCase
         }
     }
 
+    public function test_zero_cashier_quantity_is_preserved_for_dashboard_review(): void
+    {
+        $branch = Branch::factory()->create();
+        $actor = User::factory()->create()->givePermissionTo(
+            'finance.access', 'finance.item_profits.reports.import', 'finance.item_profits.reports.review',
+        );
+        DB::table('finance_branch_user')->insert(['branch_id' => $branch->id, 'user_id' => $actor->id]);
+        $this->withToken($actor->createToken('finance', ['finance'], now()->addHour())->plainTextToken);
+
+        $this->postJson(self::BASE.'/imports', [
+            'branch_uuid' => $branch->uuid,
+            'creation_key' => (string) Str::uuid(),
+            'sales_from' => '2025-01-01',
+            'sales_to' => '2025-01-02',
+            'file' => $this->workbook('<v>0</v>', name: 'رز ابيض'),
+        ])->assertAccepted();
+
+        $db = DB::connection('item_profits');
+        $report = $db->table('item_profit_reports')->first();
+        $line = $db->table('item_profit_report_lines')->where('report_id', $report->id)->first();
+        $this->assertSame('رز ابيض', $line->extracted_name);
+        $this->assertSame('.', $line->extracted_unit);
+        $this->assertSame('0.0000', bcadd((string) $line->quantity, '0', 4));
+        $this->assertFalse((bool) $line->excluded);
+
+        $this->getJson(self::BASE.'/reports/'.$report->uuid)->assertOk()
+            ->assertJsonPath('data.lines.0.extracted_name', 'رز ابيض')
+            ->assertJsonPath('data.lines.0.extracted_unit', '.')
+            ->assertJsonPath('data.lines.0.quantity', 0)
+            ->assertJsonPath('data.lines.0.sales', null)
+            ->assertJsonPath('data.lines.0.excluded', false)
+            ->assertJsonPath('data.totals.quantity', '2.7500')
+            ->assertJsonPath('data.totals.complete', false);
+    }
+
     public function test_workbook_reports_invalid_cells_without_rounding_or_dropping_rows(): void
     {
         $reader = app(CashierWorkbook::class);
         foreach ([
-            ['', 'الكمية مطلوبة'], ['0.0000', 'أكبر من صفر'], ['-1e2', 'أكبر من صفر'],
+            ['', 'الكمية مطلوبة'], ['-1e2', 'أكبر من صفر'], ['-0', 'أكبر من صفر'],
             ['1,5', 'صيغة رقمية غير مدعومة'], ['1,000', 'صيغة رقمية غير مدعومة'],
             ['1.23456', 'دون تقريب'], ['1e-5', 'دون تقريب'], ['1e10', 'دون تقريب'],
             ['1e999999999999999999999', 'الأس خارج نطاق'],

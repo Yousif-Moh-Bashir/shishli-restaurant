@@ -47,6 +47,8 @@ const lineValues = computed(() => new Map((priced.value?.lines ?? report.value?.
 const usesCatalogBaseline = computed(() => lines.value.some(line => !line.excluded
   && lineValues.value.get(line.position)?.uses_catalog_baseline))
 const unmatchedCount = computed(() => lines.value.filter(line => !line.excluded && !line.item_uuid).length)
+const zeroQuantityCount = computed(() => lines.value.filter(line => !line.excluded && line.quantity != null && line.quantity !== '' && Number(line.quantity) === 0).length)
+const hasZeroQuantity = line => line.quantity != null && line.quantity !== '' && Number(line.quantity) === 0
 const hasRematchableLines = computed(() => lines.value.some(line => !line.excluded && !line.item_uuid && line.extracted_name?.trim()))
 const priceFields = { sale_price: 'السعر', production_cost: 'تكلفة الإنتاج', sales: 'المبيعات', cost: 'التكلفة', profit: 'الربح' }
 let timer, request, searchTimer, searchSequence = 0, disposed = false
@@ -348,7 +350,7 @@ onUnmounted(() => {
         <div v-if="report.lines" class="table-wrap cashier-line-table" tabindex="0" role="region" aria-label="مراجعة أسطر التقرير">
           <table aria-label="أسطر مراجعة التقرير">
           <thead><tr><th>اسم الصنف</th><th>الكمية</th><th>السعر</th><th>تكلفة الإنتاج</th><th>المبيعات</th><th>التكلفة</th><th>الربح</th><th>الحالة</th></tr></thead>
-          <tbody><tr v-for="line in lines" :key="line.position" :class="{ 'unmatched-line': !line.item_uuid && !line.excluded }">
+          <tbody><tr v-for="line in lines" :key="line.position" :class="{ 'unmatched-line': !line.item_uuid && !line.excluded, 'zero-quantity-line': hasZeroQuantity(line) && !line.excluded }">
             <td>
               <span class="finance-cell-label">الصنف</span><div class="finance-cell-value line-controls">
               <template v-if="editable">
@@ -378,12 +380,14 @@ onUnmounted(() => {
             <td v-for="(label, key) in priceFields" :key="key" :class="{ negative: Number(lineValues.get(line.position)?.[key]) < 0 }"><span class="finance-cell-label">{{ label }}</span><bdi class="finance-cell-value">{{ display(lineValues.get(line.position)?.[key], key) }}</bdi></td>
             <td>
               <span class="badge" :class="line.excluded ? 'excluded-line' : line.item_uuid ? 'approved' : 'draft'">{{ line.excluded ? 'مستبعد' : line.item_uuid ? 'مطابق' : 'غير معرّف' }}</span>
+              <span v-if="hasZeroQuantity(line) && !line.excluded" class="badge zero-quantity-badge" role="status">كمية صفرية · راجع السطر</span>
               <label v-if="editable" class="check"><input v-model="line.excluded" :disabled="busy || loading" type="checkbox"> استبعاد</label>
             </td>
           </tr></tbody>
         </table></div>
         <div class="review-summary">
           <p v-if="usesCatalogBaseline" class="review-feedback" role="status">سبق تاريخ التقرير تسجيل بعض الأسعار أو التكاليف. استُخدم أول سعر أو تكلفة مسجّلة لكل قيمة غير متاحة في تاريخ التقرير.</p>
+          <p v-if="zeroQuantityCount" class="review-feedback zero-quantity-feedback" role="status">يوجد <bdi>{{ display(zeroQuantityCount, 'count') }}</bdi> من أصناف الكاشير بكمية صفرية. راجع الاسم واستبعد السطر إذا لم يُبع الصنف؛ لن يُعتمد التقرير قبل حسمه.</p>
           <dl v-if="totals" class="report-totals"><div v-for="(label, key) in fields" :key="key"><dt>{{ label }}</dt><dd :class="{ negative: Number(totals[key]) < 0 }"><bdi>{{ display(totals[key], key) }}</bdi></dd></div></dl>
           <p v-if="unmatchedCount" class="review-feedback" role="status">أصناف غير معرّفة <bdi>{{ display(unmatchedCount, 'count') }}</bdi></p>
           <p v-else-if="editable && totals && !totals.complete" class="review-feedback">الإجماليات جزئية. راجع الكميات والأسطر المشمولة.</p>
@@ -466,7 +470,9 @@ onUnmounted(() => {
 .cashier-line-table .finance-cell-label { display: none; }
 .cashier-line-table .check { margin-block: .3rem 0; }
 .cashier-line-table .unmatched-line td { background: #fff9ed; }
+.cashier-line-table .zero-quantity-line td { background: #fff3e8; }
 .excluded-line { color: var(--muted); background: #f3efeb; }
+.zero-quantity-badge, .zero-quantity-feedback { color: #8a4315; background: #fff0df; }
 .line-controls { display: grid; gap: .25rem; white-space: normal; overflow-wrap: anywhere; }
 .line-controls input, .line-controls select, .cashier-line-table td:nth-child(2) input {
   min-height: 34px; padding: .3rem .45rem; font-size: 13px;
