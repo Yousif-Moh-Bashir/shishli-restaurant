@@ -209,6 +209,63 @@ class CashierWorkbookImportTest extends TestCase
             ->postJson($endpoint.'/rematch', ['version' => $newVersion])->assertForbidden();
     }
 
+    public function test_workbook_accepts_exact_decimal_and_scientific_quantities(): void
+    {
+        $reader = app(CashierWorkbook::class);
+        foreach ([
+            '.5' => '0.5000', '1.' => '1.0000', '1.25E+02' => '125.0000',
+            '12.5000e-3' => '0.0125', '٠٫٠٠٠٠١e١' => '0.0001', '9.999999999e9' => '9999999999.0000',
+        ] as $value => $expected) {
+            $workbook = $reader->read($this->workbook("<v>$value</v>")->getRealPath());
+            $this->assertSame($expected, $workbook['lines'][0]['quantity']);
+        }
+    }
+
+    public function test_workbook_reports_invalid_cells_without_rounding_or_dropping_rows(): void
+    {
+        $reader = app(CashierWorkbook::class);
+        foreach ([
+            ['', 'الكمية مطلوبة'], ['0.0000', 'أكبر من صفر'], ['-1e2', 'أكبر من صفر'],
+            ['1,5', 'صيغة رقمية غير مدعومة'], ['1,000', 'صيغة رقمية غير مدعومة'],
+            ['1.23456', 'دون تقريب'], ['1e-5', 'دون تقريب'], ['1e10', 'دون تقريب'],
+            ['1e999999999999999999999', 'الأس خارج نطاق'],
+        ] as [$value, $reason]) {
+            try {
+                $reader->read($this->workbook("<v>$value</v>")->getRealPath());
+                $this->fail('Invalid quantity accepted.');
+            } catch (ValidationException $exception) {
+                $message = $exception->errors()['file'][0];
+                $this->assertStringContainsString('سطر Excel رقم 6، الخلية C6 (الكمية)', $message);
+                $this->assertStringContainsString('القيمة "'.$value.'"', $message);
+                $this->assertStringContainsString($reason, $message);
+            }
+        }
+    }
+
+    public function test_workbook_distinguishes_blank_rows_from_incomplete_item_rows(): void
+    {
+        $reader = app(CashierWorkbook::class);
+        $blank = $reader->read($this->workbook('', name: '', unit: '')->getRealPath());
+        $this->assertCount(1, $blank['lines']);
+        $unitless = $reader->read($this->workbook(unit: '')->getRealPath());
+        $this->assertSame('', $unitless['lines'][0]['unit']);
+
+        foreach ([
+            ['', '.', 'A6 (اسم الصنف)', 'اسم الصنف مطلوب'],
+            [str_repeat('a', 241), '.', 'A6 (اسم الصنف)', '240 حرفًا'],
+            ['صنف', str_repeat('a', 81), 'B6 (الوحدة)', '80 حرفًا'],
+        ] as [$name, $unit, $cell, $reason]) {
+            try {
+                $reader->read($this->workbook(name: $name, unit: $unit)->getRealPath());
+                $this->fail('Invalid cell accepted.');
+            } catch (ValidationException $exception) {
+                $message = $exception->errors()['file'][0];
+                $this->assertStringContainsString($cell, $message);
+                $this->assertStringContainsString($reason, $message);
+            }
+        }
+    }
+
     public function test_workbook_rejects_formulas_and_altered_templates(): void
     {
         $reader = app(CashierWorkbook::class);
@@ -243,7 +300,7 @@ class CashierWorkbookImportTest extends TestCase
         $this->putJson('/api/v1/finance/users/'.$cashier->uuid, $data)->assertUnprocessable();
     }
 
-    private function workbook(string $quantity = '<v>1.25</v>', string $header = 'الصنف'): UploadedFile
+    private function workbook(string $quantity = '<v>1.25</v>', string $header = 'الصنف', string $name = 'شيش طأووق ', string $unit = '.'): UploadedFile
     {
         $path = tempnam(sys_get_temp_dir(), 'cashier-xlsx-');
         $this->assertNotFalse($path);
@@ -258,7 +315,7 @@ class CashierWorkbookImportTest extends TestCase
         <row r="1"><c r="A1" t="inlineStr"><is><t>مجموع كميات الأصناف</t></is></c></row>
         <row r="2"><c r="A2" t="inlineStr"><is><t>11/27/2026 3:33:57 AM</t></is></c></row>
         <row r="4"><c r="A4" t="inlineStr"><is><t>{$header}</t></is></c><c r="B4" t="inlineStr"><is><t>الوحدة</t></is></c><c r="C4" t="inlineStr"><is><t>الكمية</t></is></c></row>
-        <row r="6"><c r="A6" t="inlineStr"><is><t>شيش طأووق </t></is></c><c r="B6" t="inlineStr"><is><t>.</t></is></c><c r="C6">{$quantity}</c></row>
+        <row r="6"><c r="A6" t="inlineStr"><is><t>{$name}</t></is></c><c r="B6" t="inlineStr"><is><t>{$unit}</t></is></c><c r="C6">{$quantity}</c></row>
         <row r="9"><c r="A9" t="inlineStr"><is><t>صنف جديد</t></is></c><c r="B9" t="inlineStr"><is><t>طبق</t></is></c><c r="C9" t="inlineStr"><is><t>٢٫٧٥</t></is></c></row>
         </sheetData></worksheet>
         XML);
