@@ -4,7 +4,7 @@ import { itemProfitsApi } from '../itemProfitsApi'
 import { errorMessage } from '../utils'
 import { cashierColumns } from '../ocr/geometry'
 import { matchItem } from '../ocr/matching'
-import { readQuantity } from '../ocr/rows'
+import { parseQuantityInput, quantityInputValue } from '../itemProfitFormat'
 
 const props = defineProps({ photos: Array, branch: String, apply: Function })
 const running = ref(false), status = ref(''), progress = ref(0), error = ref('')
@@ -17,9 +17,15 @@ function updateName(row, value) {
   Object.assign(row, { item, suggestions, matchType: item ? 'exact' : suggestions.length ? 'suggested' : 'unknown' })
 }
 
-function updateQuantity(row, value) {
-  row.quantity = readQuantity(value)
-  row.quantityReview = row.quantity == null
+function updateQuantity(row, event) {
+  const input = event.currentTarget
+  const value = parseQuantityInput(input.value)
+  row.quantityDraft = value === null ? input.value : null
+  if (value !== null) {
+    row.quantity = value || null
+    row.quantityReview = !value
+    input.value = value
+  }
 }
 
 function mark(event) {
@@ -122,8 +128,10 @@ onUnmounted(() => operation?.abort())
             </td>
             <td>
               <img class="cell-crop quantity-crop" :src="row.quantityCrop" alt="قصاصة الكمية من الصورة الأصلية">
-              <input :value="row.quantity" inputmode="decimal" dir="ltr" aria-label="الكمية المقروءة" @change="updateQuantity(row, $event.target.value)">
-              <small v-if="row.quantityReview" class="review">كمية تحتاج مراجعة</small>
+              <input :value="row.quantityDraft ?? quantityInputValue(row.quantity)" inputmode="numeric" dir="ltr" aria-label="الكمية المقروءة"
+                :aria-invalid="row.quantityDraft != null || undefined" :aria-describedby="row.quantityDraft != null ? 'ocr-quantity-error-' + index : undefined" @input="updateQuantity(row, $event)">
+              <small v-if="row.quantityDraft != null" :id="'ocr-quantity-error-' + index" class="review" role="alert">أدخل عددًا صحيحًا موجبًا (حتى 10 أرقام).</small>
+              <small v-else-if="row.quantityReview" class="review">كمية تحتاج مراجعة</small>
             </td>
             <td>
               <span v-if="row.matchType === 'exact'" class="exact">مطابقة دقيقة · {{ row.item.name }}</span>
@@ -140,7 +148,7 @@ onUnmounted(() => operation?.abort())
           </tr>
         </tbody>
       </table>
-      <button type="button" :disabled="running || !rows.some(row => row.selected)" @click="apply">إضافة المحدد إلى المراجعة</button>
+      <button type="button" :disabled="running || !rows.some(row => row.selected) || rows.some(row => row.selected && row.quantityDraft != null)" @click="apply">إضافة المحدد إلى المراجعة</button>
     </div>
   </section>
 </template>

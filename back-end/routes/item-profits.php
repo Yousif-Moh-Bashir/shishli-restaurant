@@ -29,6 +29,7 @@ Route::prefix('item-profits')->name('item-profits.')->group(function (): void {
         Route::post('/', 'store')->middleware('permission:finance.item_profits.reports.upload')->name('store');
         Route::get('{uuid}', 'show')->whereUuid('uuid')->middleware($read)->name('show');
         Route::put('{uuid}', 'review')->whereUuid('uuid')->middleware('permission:finance.item_profits.reports.review')->name('review');
+        Route::post('{uuid}/rematch', 'rematch')->whereUuid('uuid')->middleware('permission:finance.item_profits.reports.review')->name('rematch');
         Route::post('{uuid}/preview', 'preview')->whereUuid('uuid')->middleware('permission:finance.item_profits.reports.review')->name('preview');
         Route::post('{uuid}/approve', 'approve')->whereUuid('uuid')->middleware('permission:finance.item_profits.reports.approve')->name('approve');
         Route::post('{uuid}/correct', 'correct')->whereUuid('uuid')->middleware('permission:finance.item_profits.reports.correct')->name('correct');

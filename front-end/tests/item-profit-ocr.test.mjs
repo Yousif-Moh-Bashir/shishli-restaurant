@@ -2,6 +2,20 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { matchItem } from '../src/finance/ocr/matching.js'
 import { hasFixedDecimals, pairRows, readQuantity, verifyQuantity } from '../src/finance/ocr/rows.js'
+import { formatItemProfit, parseQuantityInput, quantityInputValue } from '../src/finance/itemProfitFormat.js'
+
+test('quantity display trims padding while manual edits reject non-integers', () => {
+  assert.equal(quantityInputValue('1.0000'), '1')
+  assert.equal(quantityInputValue('1.0250'), '1.025')
+  assert.equal(quantityInputValue('1.0001'), '1.0001')
+  assert.equal(formatItemProfit('1.0000', 'quantity'), new Intl.NumberFormat('ar-SA').format(1))
+  assert.equal(formatItemProfit('1.0001', 'quantity'), new Intl.NumberFormat('ar-SA', { maximumFractionDigits: 4 }).format(1.0001))
+  assert.equal(parseQuantityInput('١٢'), '12')
+  assert.equal(parseQuantityInput(''), '')
+  for (const invalid of ['0', '-2', '1.0000', '١٫٥', '1e2', '12345678901']) {
+    assert.equal(parseQuantityInput(invalid), null)
+  }
+})
 
 test('catalog exact names precede aliases and safe normalization; size and meat are not guessed', () => {
   const chicken = { name: 'كباب دجاج', aliases: ['كباب فراخ'] }

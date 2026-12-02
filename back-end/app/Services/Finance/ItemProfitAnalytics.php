@@ -5,6 +5,7 @@ namespace App\Services\Finance;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -133,9 +134,14 @@ final class ItemProfitAnalytics
 
     public function categories(int $branch, array $period): array
     {
-        return $this->amounts($this->lines($branch, $period))
-            ->selectRaw("NULLIF(TRIM(l.category_snapshot), '') AS category")
-            ->groupByRaw("NULLIF(TRIM(l.category_snapshot), '')")->orderBy('category')->get()
+        $category = "COALESCE(NULLIF(TRIM(l.category_snapshot), ''), NULLIF(TRIM(i.category), ''))";
+        $lines = $this->lines($branch, $period)->leftJoin('item_profit_items as i', function (JoinClause $join): void {
+            $join->on('i.id', '=', 'l.item_id')->on('i.branch_id', '=', 'r.branch_id');
+        });
+
+        return $this->amounts($lines)
+            ->selectRaw("$category AS category")
+            ->groupByRaw($category)->orderBy('category')->get()
             ->map(fn ($row) => ['category' => $row->category, ...$this->metrics($row)])->all();
     }
 

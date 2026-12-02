@@ -113,8 +113,9 @@ final class CashierWorkbook
         if ($rows->length > 1000) {
             $this->fail();
         }
-        foreach ($rows as $row) {
+        foreach ($rows as $index => $row) {
             $cells = [];
+            $references = [];
             foreach ($xml->query('./s:c', $row) as $cell) {
                 if (! preg_match('/^([A-Z]{1,3})[1-9][0-9]*$/D', $cell->getAttribute('r'), $column)) {
                     $this->fail();
@@ -123,6 +124,7 @@ final class CashierWorkbook
                     $this->fail('يحتوي الملف على صيغ Excel. صدّر التقرير الأصلي من الكاشير.');
                 }
                 $value = $xml->evaluate('string(./s:v)', $cell);
+                $references[$column[1]] = $cell->getAttribute('r');
                 $cells[$column[1]] = match ($cell->getAttribute('t')) {
                     's' => $strings[$value] ?? $this->fail(),
                     'inlineStr' => $this->string($xml, $xml->query('./s:is', $cell)->item(0) ?? $this->fail()),
@@ -153,16 +155,32 @@ final class CashierWorkbook
             }
             $name = $cells[$header['name']] ?? '';
             $unit = $cells[$header['unit']] ?? '';
-            $quantity = trim($cells[$header['quantity']] ?? '');
-            if ((trim($name) === '' && $quantity === '' && trim($unit) === '') || in_array(trim($name), ['الإجمالي', 'الاجمالي', 'المجموع', 'الإجمالي الكلي'], true)) {
+            $quantity = $cells[$header['quantity']] ?? '';
+            if ((trim($name) === '' && trim($quantity) === '' && trim($unit) === '') || in_array(trim($name), ['الإجمالي', 'الاجمالي', 'المجموع', 'الإجمالي الكلي'], true)) {
                 continue;
             }
-            $quantity = strtr($quantity, array_combine(preg_split('//u', '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫', -1, PREG_SPLIT_NO_EMPTY), str_split('01234567890123456789.')));
-            if (trim($name) === '' || mb_strlen($name) > 240 || mb_strlen($unit) > 80
-                || ! preg_match('/^\d{1,10}(?:\.\d{1,4})?$/D', $quantity) || bccomp($quantity, '0', 4) <= 0 || count($lines) >= 250) {
-                $this->fail('تحقق من بيانات سطر Excel رقم '.$row->getAttribute('r').'.');
+            $rowNumber = $row->getAttribute('r') ?: (ltrim(reset($references), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') ?: (string) ($index + 1));
+            $invalid = function (string $field, string $value, string $reason) use ($rowNumber, $header, $references): never {
+                $column = $header[$field];
+                $cell = $references[$column] ?? $column.$rowNumber;
+                $label = ['name' => 'اسم الصنف', 'unit' => 'الوحدة', 'quantity' => 'الكمية'][$field];
+                $shown = json_encode(mb_strimwidth($value, 0, 120, '…'), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                $this->fail("سطر Excel رقم {$rowNumber}، الخلية {$cell} ({$label})، القيمة {$shown}، {$reason}");
+            };
+            if (trim($name) === '') {
+                $invalid('name', $name, 'اسم الصنف مطلوب.');
             }
-            $lines[] = ['name' => $name, 'quantity' => bcadd($quantity, '0', 4), 'unit' => $unit];
+            if (mb_strlen($name) > 240) {
+                $invalid('name', $name, 'الحد الأقصى 240 حرفًا.');
+            }
+            if (mb_strlen($unit) > 80) {
+                $invalid('unit', $unit, 'الحد الأقصى 80 حرفًا.');
+            }
+            $normalized = $this->quantity($quantity, $invalid);
+            if (count($lines) >= 250) {
+                $invalid('name', $name, 'تجاوز التقرير الحد الأقصى البالغ 250 سطر صنف.');
+            }
+            $lines[] = ['name' => $name, 'quantity' => $normalized, 'unit' => $unit];
         }
         if (! $header) {
             return null;
@@ -189,6 +207,47 @@ final class CashierWorkbook
         }
 
         return ['printed_at' => $printed, 'lines' => $lines];
+    }
+
+    private function quantity(string $raw, \Closure $invalid): string
+    {
+        $value = strtr(trim($raw), array_combine(preg_split('//u', '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫', -1, PREG_SPLIT_NO_EMPTY), str_split('01234567890123456789.')));
+        if ($value === '') {
+            $invalid('quantity', $raw, 'الكمية مطلوبة.');
+        }
+        if (! preg_match('/^([+-]?)(\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+))?$/D', $value, $parts)) {
+            $invalid('quantity', $raw, 'صيغة رقمية غير مدعومة. استخدم النقطة أو الفاصل العشري العربي دون فواصل تجميع.');
+        }
+
+        [$whole, $fraction] = array_pad(explode('.', $parts[2]), 2, '');
+        $digits = ltrim($whole.$fraction, '0');
+        if ($parts[1] === '-') {
+            $invalid('quantity', $raw, 'يجب أن تكون الكمية أكبر من صفر.');
+        }
+
+        if (isset($parts[3])) {
+            // Bound the exponent before converting it or padding any digits.
+            if (strlen(ltrim($parts[3], '+-0')) > 8) {
+                $invalid('quantity', $raw, 'الأس خارج نطاق الكمية المسموح به.');
+            }
+        }
+        if ($digits === '') {
+            return '0.0000';
+        }
+
+        if (isset($parts[3])) {
+            $point = strlen($digits) - strlen($fraction) + (int) $parts[3];
+            $digits = rtrim($digits, '0');
+            if ($point > 10 || strlen($digits) - $point > 4) {
+                $invalid('quantity', $raw, 'الحد 10 أرقام صحيحة و4 منازل عشرية دون تقريب.');
+            }
+            $whole = $point > 0 ? str_pad(substr($digits, 0, $point), $point, '0') : '0';
+            $fraction = $point > 0 ? substr($digits, $point) : str_repeat('0', -$point).$digits;
+        } elseif (strlen($whole) > 10 || strlen($fraction) > 4) {
+            $invalid('quantity', $raw, 'الحد 10 أرقام صحيحة و4 منازل عشرية دون تقريب.');
+        }
+
+        return bcadd(($whole === '' ? '0' : $whole).($fraction === '' ? '' : '.'.$fraction), '0', 4);
     }
 
     private function fail(string $message = 'ملف XLSX غير مطابق لقالب مجموع كميات الأصناف.'): never
